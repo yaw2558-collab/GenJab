@@ -588,3 +588,23 @@
 - เทสใหม่: `test_face_engine_fallback`, `test_preview_args_and_run_callback`, `test_sd_server_helpers`,
   `test_controlnet_args`, `test_local_llm_helpers`, `test_audio_gen_helpers` + app (keep_model/translate_local/control_frame)
   — gate เขียว 5 ชุด (generate fast/app/cloud 24/comfy 45/dual 13) + GUI เปิดได้/สลับโหมดได้
+
+## sd-cli 0915ceb (master-1163) ใช้กับ GenJab ได้ (1 ธ.ค. 2026, เครื่อง 8060S)
+- ใหม่กว่า 532d2c1 ที่ใช้อยู่ 57 commit (15–30 พ.ย.): ตัวเด่นคือ weight residency ข้าม GPU/RAM/disk
+  (#2470: เพิ่ม `--max-ram` คุมแรม — น่าลองกับโมเดลใหญ่ที่เคยชนกำแพง 24GB), DGL (#2396: IP-Adapter ย้ายไป
+  `-M dgl --script`), MOSS-Image edit LoRA (#2203), ชุดแก้ LoRA (#2400/#2403/#2383),
+  server คอนเท็กซ์เดียว+โหลดโมเดลตามต้องการ (#2404), LTX audio timesteps (#2473), server scheduler (#2472)
+- upstream ตัดแฟล็ก CLI ออก 36 ตัว (176 → 149): กลุ่ม `--ip-adapter*`, `--image-preprocess`, AnimateDiff
+  (`--motion-module`), PhotoMaker, PuLID, ADetailer (`--ad-*`), `--high-noise-*`, `--skip-layers*`,
+  `--input-frames`, `--upscale-factor`, `--vsr-*`, `--timestep-shift` — ที่กระทบ GenJab มี 2 กลุ่มซึ่งโค้ด
+  รองรับ fallback ไว้แล้ว (face_engine สลับ engine / control canny ใช้ PIL) เหมือนตอน Amuse 4.0;
+  แฟล็กที่เหลืออยู่ครบ + เพิ่ม 9 ตัว (`--max-ram`, `--script`, `--tensor`, `--check*`, `--list-builtins`,
+  `--write-builtins`, `--linear-type`, `--run-once`)
+- โหลด `sd-master-0915ceb-bin-win-vulkan-x64.zip` (31,201,602 bytes, sha256 ตรงกับ digest ของ release)
+  → `sdcli-1163/bin/` (local only, เพิ่มใน .gitignore แล้ว) + อัปเดต `sdcli-help.txt` เป็นของตัวใหม่
+- เทสผ่าน: `test_generate.py --fast` OK, `test_app.py` OK, `test_cloud.py` 24 tests OK,
+  `test_comfy.py` 45 tests OK, `test_dual.py` 13 tests OK
+- เจนจริงผ่าน (seed 42 → `out/sdcli1163/`): sd-turbo 256px 2 steps (mean 101.1),
+  zimage-turbo 512px 8 steps (mean 99.4, ดูรูปแล้วแมวส้มตรง prompt) — รวม ~60 วิ
+- สลับแล้ว: user env `TEXT2IMAGE_SDCLI` → `sdcli-1163\bin\sd-cli.exe`
+  (ถอยกลับ = ชี้ไป `sdcli-1106\bin\sd-cli.exe`)
