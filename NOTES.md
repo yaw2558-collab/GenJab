@@ -693,3 +693,14 @@
     เจน 512px (turbo 8-12 steps cfg 1) ตรง prompt ทั้ง 3 — key ใช้แล้วทิ้งไม่เก็บไว้
 - ค้าง: flux2-dev (ไฟล์ครบชุด ~34GB: Youm1OuO/city96 มี Q4 20GB ตรงชื่อ — แต่แรม 24GB
   ไม่น่ารันไหว รอ user ตัดสินใจ), fibo2/moss/minimax/iris-3b (ต้องโหลดใน Amuse ก่อน)
+
+## ปุ่ม "ส่งไปทำ 3D" ผ่าน meshy-cli (2 ธ.ค. 2026, เครื่อง 8060S)
+- user ลง Meshy Desktop 0.6.15 (Electron ต่อ api.meshy.ai — ไม่มี local API/CLI ให้ใช้)
+  + `npm install -g meshy-cli` (0.8.9) และ `meshy auth login` (1,096 credits)
+- ลองมือ: `meshy make` รูปแมว zimage → `out/meshy/model.glb` 87MB สำเร็จใน 136 วิ
+  ใช้ 30 credits (ดู thumbnail แล้วเป็นแมว 3D ตรงรูปต้นฉบับ)
+- ของใหม่: `meshy_gen.py` (estimate แบบ dry-run ไม่เสียเงิน + make_3d กันบิลด้วย
+  --max-credits เท่าที่ user ยืนยัน) + ปุ่มบนแถบบน (เช็คราคา → ถามยืนยัน →
+  ทำในเธรดแยก → เปิด .glb ใน Meshy Desktop ให้เอง) + `test_meshy.py` 10 เคส (mock)
+- เทส: 6 gate เขียว + estimate จริงผ่านโมดูลได้ 30 (ไม่เสียเงิน) + GUI smoke 15 วิรอด;
+  ยังไม่ได้กดปุ่มจริงจนจบงาน (เสีย 30 credits — ให้ user กดครั้งแรกเอง)

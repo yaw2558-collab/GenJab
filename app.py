@@ -33,6 +33,7 @@ from sysmon import SysMon
 import comfy_client
 import audio_gen
 import local_llm
+import meshy_gen
 from cloud_translate import has_thai
 import sd_server
 
@@ -332,6 +333,9 @@ class App(ctk.CTk):
         self.music_btn.pack(side="right", padx=(0, 8))
         ctk.CTkButton(topbar, text="ส่งไป KinoLocal", font=BODY_FONT, width=120,
                       command=self.on_export_kinolocal).pack(side="right", padx=(0, 8))
+        self.meshy_btn = ctk.CTkButton(topbar, text="ส่งไปทำ 3D", font=BODY_FONT, width=110,
+                                       command=self.on_make_3d)
+        self.meshy_btn.pack(side="right", padx=(0, 8))
         self.upscale_btn = ctk.CTkButton(topbar, text="ขยายรูป", font=BODY_FONT, width=80,
                                          command=self.on_upscale)
         self.upscale_btn.pack(side="right", padx=(0, 4))
@@ -1086,6 +1090,8 @@ class App(ctk.CTk):
         self.upscale_btn.configure(state="normal")
         if hasattr(self, "music_btn"):
             self.music_btn.configure(state="normal")
+        if hasattr(self, "meshy_btn"):
+            self.meshy_btn.configure(state="normal")
         self.cancel_event = None
         self.progress.stop()
 
@@ -1349,6 +1355,68 @@ class App(ctk.CTk):
             return
         webbrowser.open(KINOLOCAL_URL)
         self.status.configure(text=f"ก๊อป {os.path.basename(dest)} ไปโฟลเดอร์ kinolocal แล้ว — ลากเข้า KinoLocal ได้เลย")
+
+    def on_make_3d(self):
+        """ส่งรูปที่โชว์อยู่ไปขึ้นโมเดล 3D ด้วย meshy-cli — เช็คราคาก่อนถามยืนยัน แล้วทำในเธรดแยก."""
+        if self.btn.cget("state") == "disabled":
+            self.status.configure(text="รองานที่ทำอยู่เสร็จก่อน")
+            return
+        if not meshy_gen.available():
+            messagebox.showinfo("ส่งไปทำ 3D", meshy_gen.INSTALL_HINT)
+            return
+        if not self.current_path or not os.path.isfile(self.current_path):
+            self.status.configure(text="ไม่มีรูปให้ส่ง")
+            return
+        self.btn.configure(state="disabled")
+        self.meshy_btn.configure(state="disabled")
+        self.status.configure(text="กำลังเช็คราคา Meshy...")
+        self.progress.start()
+        threading.Thread(target=self.work_meshy, args=(self.current_path,),
+                         daemon=True).start()
+
+    def work_meshy(self, image):
+        try:
+            credits = meshy_gen.estimate_credits(image)
+        except Exception as e:  # noqa: BLE001
+            self.after(0, self.show_error, str(e))
+            return
+        go, done = [], threading.Event()
+        self.after(0, self._ask_meshy_confirm, credits,
+                   os.path.basename(image), go, done)
+        done.wait()
+        if not go or not go[0]:
+            self.after(0, self.show_cancelled)
+            return
+        self.after(0, self._meshy_status, credits)
+        try:
+            out_dir = meshy_gen.export_dir(self.out_dir, image)
+            glb = meshy_gen.make_3d(image, out_dir, max_credits=credits)
+            self.after(0, self.show_meshy_result, glb, credits)
+        except Exception as e:  # noqa: BLE001
+            self.after(0, self.show_error, str(e))
+
+    def _ask_meshy_confirm(self, credits, name, go, done):
+        try:
+            go.append(messagebox.askyesno(
+                "ส่งไปทำ 3D",
+                "ส่ง %s ไปทำโมเดล 3D?\nใช้ประมาณ %d credits (หลายนาที)" % (name, credits)))
+        finally:
+            done.set()
+
+    def _meshy_status(self, credits):
+        self.status.configure(text="กำลังทำ 3D ผ่าน Meshy... (~%d credits)" % credits)
+
+    def show_meshy_result(self, glb, credits):
+        name = os.path.basename(glb)
+        self.canvas.configure(image=None, text="ทำ 3D เสร็จแล้ว\n%s\nเปิดดูในแอป Meshy ได้เลย" % name)
+        self.img_name.configure(text=name)
+        self.status.configure(text="เสร็จ! %s (~%d credits)" % (name, credits))
+        try:
+            os.startfile(glb)  # เปิดด้วยแอปที่ผูก .glb ไว้ (Meshy Desktop)
+        except OSError:
+            pass
+        self._gen_done()
+        self.progress.stop()
 
     def on_reuse_params(self):
         """ดึงพรอม/โมเดล/seed ที่ฝังไว้ในรูปที่โชว์อยู่กลับมาใส่แผงซ้าย."""
