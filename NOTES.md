@@ -659,3 +659,35 @@
   zimage-turbo 512px 8 steps (mean 99.4, ดูรูปแล้วแมวส้มตรง prompt) — รวม ~60 วิ
 - สลับแล้ว: user env `TEXT2IMAGE_SDCLI` → `sdcli-1163\bin\sd-cli.exe`
   (ถอยกลับ = ชี้ไป `sdcli-1106\bin\sd-cli.exe`)
+
+## sd-cli f93d45b (master-1171) + โมเดลใหม่ 6 ตัว (2 ธ.ค. 2026, เครื่อง 8060S)
+- อัปจาก 0915ceb (master-1163) → f93d45b (master-1171, ออก 1 ธ.ค.): 8 commit —
+  เด่นคือ optimize vulkan prefetch (#2479, ตรงเครื่องนี้), MiniMax-H3 ดีขึ้น 3 ตัว
+  (#2463/#2476: frame guides + VAE เร็วขึ้น), Kandinsky ImageSR 2.0 upscale (#2455),
+  DGL รวม media I/O + FFmpeg fallback (#2480)
+- CLI ไม่เปลี่ยนเลย: นับแฟล็ก `--*` ได้ 139 ตัวเท่ากัน ไม่มีเพิ่ม/ลบ —
+  ไม่ต้องแก้โค้ดตาม (ต่างจากรอบ 1163 ที่โดนตัด 36 ตัว)
+- โหลด `sd-master-f93d45b-bin-win-vulkan-x64.zip` (31,139,756 bytes, sha256 ตรง digest)
+  → `sdcli-1171/bin/` (local only, เพิ่ม .gitignore แล้ว) + อัปเดต `sdcli-help.txt`
+- เทสผ่าน: 5 gate เขียว (generate fast/app/cloud 24/comfy 45/dual 13 + เทสใหม่
+  `test_model_files_iris_turbo_local_llm`) + เจนจริง seed 42 ผ่านทุกตัว (ดูรูปแมวส้มแล้วตรง)
+- สลับแล้ว: user env `TEXT2IMAGE_SDCLI` → `sdcli-1171\bin\sd-cli.exe`
+  (ถอยกลับ = ชี้ไป `sdcli-1163\bin\sd-cli.exe`)
+- โมเดลใหม่ที่ใช้ได้แล้ว (probe จาก MISSING → OK + เจนจริง):
+  - anima-base + anima-lavender: ไฟล์ต้นฉบับอยู่ใน Amuse แล้ว (`diffusion_models/`)
+    รัน `convert_anima_base.py` (21 วิ) + `... anima-lavender` (23 วิ) ได้ไฟล์ 3.9GB
+    ใน models/; เจน 512px 25 steps cfg 4 ตรง prompt ทั้งคู่
+  - anima-schnitza-v2: โหลดจาก Civitai 4GB (sha256 ตรง) เจน 512px 25 steps cfg 4 สวย
+  - qwen21-turbo: โหลด `diffusion_models/qwen_image_2.1_turbo_bf16.safetensors` 14.2GB
+    จาก Comfy-Org/Qwen-Image-2.1 (TE/VAE ใช้ชุดเดียวกับ qwen21 ที่มีอยู่แล้ว);
+    เจน 512px 8 steps cfg 1 ผ่านใน 82 วิ — โมเดล 14GB รันได้บนแรม 24GB
+  - iris-turbo: โหลด `turbo/model.safetensors` 6GB จาก speridlabs/iris-3b +
+    TE `Qwen_Qwen3-VL-4B-Instruct-Q8_0.gguf` 4.3GB จาก bartowski
+    (ชื่อไฟล์จริงมี prefix `Qwen_` — รอบแรกใส่ชื่อผิดเลยโหลดพลาด);
+    ต่อโค้ดให้ TE หาใน models/ ได้ด้วย (fallback หลัง Amuse + เทสใหม่);
+    เจน 1024px 4 steps 34 วิ / 768 และ 1344 ชัด แต่ **512 ภาพแตกเป็นโมเสก**
+    (pixel-space model ไม่ชอบขนาดเล็ก) → ล็อก MODEL_SIZES ของ iris-3b/iris-turbo
+    เป็น ["768", "1024", "1344"]
+- ค้าง: fwaun-v6 + Icebergmix + Lumia (Civitai บังคับ login — ต้องมี API key ถึงโหลดได้),
+  flux2-dev (ไฟล์ครบชุด ~34GB: Youm1OuO/city96 มี Q4 20GB ตรงชื่อ — แต่แรม 24GB
+  ไม่น่ารันไหว รอ user ตัดสินใจ), fibo2/moss/minimax/iris-3b (ต้องโหลดใน Amuse ก่อน)

@@ -1318,6 +1318,34 @@ def test_model_files_iris_turbo():
             generate.AMUSE_MODELS, generate.LOCAL_MODELS = old_amuse, old_local
 
 
+def test_model_files_iris_turbo_local_llm():
+    import os
+    import tempfile
+    import generate
+    from generate import model_files
+    with tempfile.TemporaryDirectory() as td:
+        te = os.path.join(td, "Amuse", "TextEncoder")
+        local = os.path.join(td, "models")
+        os.makedirs(te)
+        os.makedirs(local)
+        diff = os.path.join(local, "iris-3b-turbo.safetensors")
+        open(diff, "w").close()
+        amuse_llm = os.path.join(te, "Qwen3VL-4B-Instruct-Q8_0.gguf")
+        local_llm = os.path.join(local, "Qwen3VL-4B-Instruct-Q8_0.gguf")
+        open(local_llm, "w").close()
+        old_amuse, old_local = generate.AMUSE_MODELS, generate.LOCAL_MODELS
+        generate.AMUSE_MODELS = os.path.join(td, "Amuse")
+        generate.LOCAL_MODELS = local
+        try:
+            # Amuse ไม่มี TE → ใช้ไฟล์ใน models/
+            assert model_files("iris-turbo") == {"diffusion": diff, "llm": local_llm}
+            # มีทั้งคู่ → ของ Amuse มาก่อน
+            open(amuse_llm, "w").close()
+            assert model_files("iris-turbo")["llm"] == amuse_llm
+        finally:
+            generate.AMUSE_MODELS, generate.LOCAL_MODELS = old_amuse, old_local
+
+
 def test_model_files_flux2_dev():
     import os
     import tempfile

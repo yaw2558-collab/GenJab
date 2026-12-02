@@ -761,8 +761,14 @@ def model_files(name):
                 if os.path.isfile(cand):
                     diff = cand
                     break
+        llm = ""
+        for cand in (amuse_path("text_encoder", "Qwen3VL-4B-Instruct-Q8_0.gguf"),
+                     os.path.join(LOCAL_MODELS, "Qwen3VL-4B-Instruct-Q8_0.gguf")):
+            if os.path.isfile(cand):
+                llm = cand
+                break
         f = {"diffusion": diff or os.path.join(LOCAL_MODELS, "iris-3b-turbo.safetensors"),
-             "llm": amuse_path("text_encoder", "Qwen3VL-4B-Instruct-Q8_0.gguf")}
+             "llm": llm or amuse_path("text_encoder", "Qwen3VL-4B-Instruct-Q8_0.gguf")}
         missing = [k for k, p in f.items() if not os.path.isfile(p)]
         if missing:
             raise FileNotFoundError(

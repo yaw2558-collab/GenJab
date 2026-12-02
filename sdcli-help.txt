@@ -1,15 +1,15 @@
-stable-diffusion.cpp version unknown, commit 0915ceb
-Usage: C:\Users\yaw25\GenJab\sdcli-1163\bin\sd-cli.exe [options]
+stable-diffusion.cpp version unknown, commit f93d45b
+Usage: C:\Users\yaw25\GenJab\sdcli-1171\bin\sd-cli.exe [options]
 
 CLI Options:
   -o, --output <string>          path to write result image to. you can use printf-style %d format specifiers for image
                                  sequences (default: ./output.png) (eg. output_%03d.png). Single-file video outputs
-                                 support .avi, .webm, and animated .webp
+                                 support .avi, .webm, animated .webp, and .mp4 (FFmpeg)
   --image <string>               path to the image or video to inspect (for metadata mode)
   --metadata-format <string>     metadata output format, one of [text, json] (default: text)
-  --preview-path <string>        path to write preview image to (default: ./preview.png). For image generation, the
-                                 filename can have %03d placeholder for sequential numbering. Multi-frame previews
-                                 support .avi, .webm, and animated .webp
+  --preview-path <string>        preview output path (default: preview.png for one frame, preview.avi for multiple
+                                 frames). Image paths can use %03d for sequential numbering. Multi-frame previews
+                                 support .avi, .webm, animated .webp, and .mp4 (FFmpeg)
   --imat-out <string>            compute the imatrix for this run and save it to the provided path
   --preview-interval <int>       preview interval: in each sampling pass, positive N updates every Nth denoiser step and
                                  -N previews only completed logical step N; 0 previews the final completed step of the
@@ -224,9 +224,9 @@ Generation Options:
                                         times)
   --ref-video                           MiniMax-H3 Ref2VA reference video file or frame directory, sampled at 24 fps
                                         (can be used multiple times)
-  --ref-video-audio                     WAV soundtrack overriding embedded audio, paired by index with --ref-video (can
-                                        be used multiple times)
-  --ref-audio                           standalone WAV reference for MiniMax-H3 Ref2VA (can be used multiple times)
+  --ref-video-audio                     soundtrack overriding embedded audio, paired by index with --ref-video (can be
+                                        used multiple times)
+  --ref-audio                           standalone audio reference for MiniMax-H3 Ref2VA (can be used multiple times)
   --audio                               driving audio track (Wan2.2 S2V; can be used once)
   --cache-mode                          caching method: 'easycache' (DiT), 'ucache' (UNET),
                                         'dbcache'/'taylorseer'/'cache-dit' (DiT condition-level), 'spectrum' (UNET/DiT
