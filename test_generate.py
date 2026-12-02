@@ -2,6 +2,15 @@
 from generate import RATIOS, _batch_seeds, _extra_args, apply_style, fit_init_size, list_loras, lora_prompt, model_files, resolve_lora, resolve_size, txt2img, txt2img_batch, txt2vid
 
 
+def _skip(msg, *args):
+    """print ข้อความ SKIP — console ไม่ใช่ UTF-8 (เช่น CI ที่เป็น cp1252) ตัดเป็น ASCII แทนพัง."""
+    try:
+        print(msg, *args)
+    except UnicodeEncodeError:
+        print(str(msg).encode("ascii", "replace").decode(),
+              *[str(a).encode("ascii", "replace").decode() for a in args])
+
+
 def test_resolve_size_square():
     assert resolve_size(512) == (512, 512)
     assert resolve_size(512, "1:1") == (512, 512)
@@ -2651,7 +2660,7 @@ def test_img2vid_extend_tiny_real():
     try:
         generate.resolve_ffmpeg()
     except FileNotFoundError as e:
-        print("SKIP extend_real (ไม่มี ffmpeg):", e)
+        _skip("SKIP extend_real (ไม่มี ffmpeg):", e)
         return
     with tempfile.TemporaryDirectory() as td:
         init = os.path.join(td, "in.png")
@@ -2916,6 +2925,23 @@ def test_restyle_video_chains_frames_with_fixed_seed():
     assert "libopus" in encode and "copy" not in encode, encode
 
 
+def test_skip_print_ascii_console():
+    """SKIP ที่มีภาษาไทยต้องไม่พังบน console ascii (กัน CI แดงซ้ำ)."""
+    import io
+    import sys
+    buf = io.BytesIO()
+    wrapper = io.TextIOWrapper(buf, encoding="ascii", errors="strict")
+    old = sys.stdout
+    sys.stdout = wrapper
+    try:
+        _skip("SKIP extend_real (ไม่มี ffmpeg):", "ไม่พบ ffmpeg.exe")
+    finally:
+        sys.stdout = old
+    wrapper.flush()
+    assert b"SKIP extend_real" in buf.getvalue()
+    wrapper.close()
+
+
 def test_restyle_video_aac_audio_webm_real():
     """ประกอบคลิป restyle จาก AAC-source จริงต้องได้ webm (opus) — กันพังซ้ำจุด user เจอ."""
     import os
@@ -2927,7 +2953,7 @@ def test_restyle_video_aac_audio_webm_real():
     try:
         ff = generate.resolve_ffmpeg()
     except FileNotFoundError as e:
-        print("SKIP restyle_audio_real (ไม่มี ffmpeg):", e)
+        _skip("SKIP restyle_audio_real (ไม่มี ffmpeg):", e)
         return
     real_img2img = generate.img2img
 
@@ -3191,6 +3217,7 @@ if __name__ == "__main__":
     test_restyle_video_invalid()
     test_restyle_video_chains_frames_with_fixed_seed()
     test_restyle_video_aac_audio_webm_real()
+    test_skip_print_ascii_console()
     test_restyle_video_failed_encode_removes_stub()
     test_restyle_video_cancelled()
     if backend:

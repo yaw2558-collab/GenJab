@@ -704,3 +704,12 @@
   ทำในเธรดแยก → เปิด .glb ใน Meshy Desktop ให้เอง) + `test_meshy.py` 10 เคส (mock)
 - เทส: 6 gate เขียว + estimate จริงผ่านโมดูลได้ 30 (ไม่เสียเงิน) + GUI smoke 15 วิรอด;
   ยังไม่ได้กดปุ่มจริงจนจบงาน (เสีย 30 credits — ให้ user กดครั้งแรกเอง)
+
+## CI แดง: SKIP ไทยพังบน console cp1252 (2 ธ.ค. 2026)
+- อาการ: Tests workflow แดงมาตั้งแต่ 1 ธ.ค. (ก่อนงานรอบนี้) — `test_generate.py --fast`
+  ตายที่ `test_restyle_video_aac_audio_webm_real` เพราะ CI ไม่มี ffmpeg → เข้า SKIP path
+  → `print` ภาษาไทยบน console cp1252 → UnicodeEncodeError (exit 1)
+- แก้: helper `_skip()` ใน test_generate.py (print ไทยได้ ถ้า encode ไม่ได้ตัดเป็น
+  ASCII แทน) ใช้ทั้ง 2 จุด (extend_real + restyle_audio_real) + เทสใหม่
+  `test_skip_print_ascii_console` + ตั้ง `PYTHONUTF8: 1` ใน test.yml กันทั้งชุด
+- ยืนยัน: จำลอง ascii-stdout + ไม่มี ffmpeg ผ่านทั้ง 2 skip + 6 gate เขียว
