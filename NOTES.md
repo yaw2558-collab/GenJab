@@ -688,6 +688,8 @@
     เจน 1024px 4 steps 34 วิ / 768 และ 1344 ชัด แต่ **512 ภาพแตกเป็นโมเสก**
     (pixel-space model ไม่ชอบขนาดเล็ก) → ล็อก MODEL_SIZES ของ iris-3b/iris-turbo
     เป็น ["768", "1024", "1344"]
-- ค้าง: fwaun-v6 + Icebergmix + Lumia (Civitai บังคับ login — ต้องมี API key ถึงโหลดได้),
-  flux2-dev (ไฟล์ครบชุด ~34GB: Youm1OuO/city96 มี Q4 20GB ตรงชื่อ — แต่แรม 24GB
+  - fwaun-v6 + Lumia v02Turbo + Icebergmix (รอบสองวันเดียวกัน): 3 เจ้าของไฟล์บังคับ
+    login เลยใช้ Civitai API key ของ user โหลด (ไฟล์ละ ~4GB, sha256 ตรงทั้ง 3)
+    เจน 512px (turbo 8-12 steps cfg 1) ตรง prompt ทั้ง 3 — key ใช้แล้วทิ้งไม่เก็บไว้
+- ค้าง: flux2-dev (ไฟล์ครบชุด ~34GB: Youm1OuO/city96 มี Q4 20GB ตรงชื่อ — แต่แรม 24GB
   ไม่น่ารันไหว รอ user ตัดสินใจ), fibo2/moss/minimax/iris-3b (ต้องโหลดใน Amuse ก่อน)
