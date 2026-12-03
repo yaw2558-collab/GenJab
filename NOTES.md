@@ -713,3 +713,24 @@
   ASCII แทน) ใช้ทั้ง 2 จุด (extend_real + restyle_audio_real) + เทสใหม่
   `test_skip_print_ascii_console` + ตั้ง `PYTHONUTF8: 1` ใน test.yml กันทั้งชุด
 - ยืนยัน: จำลอง ascii-stdout + ไม่มี ffmpeg ผ่านทั้ง 2 skip + 6 gate เขียว
+
+## sd-cli 95bb623 (master-1173) ทั้ง Vulkan + ROCm (3 ธ.ค. 2026, เครื่อง 8060S)
+- อัปจาก 1171 → 1173 (ออกคืน 2 ธ.ค.): 2 commit — `d3400ce` override ค่า DGL var
+  ผ่าน CLI (#2488) + `95bb623` รองรับ Nucleus-Image Sparse MoE 17B (#2315);
+  ไม่มีอะไรเกี่ยวกับความเร็ว HIP/Vulkan โดยตรง
+- CLI: ไม่มีแฟล็กโดนตัด มีเพิ่มแค่ `--dgl-arg` (149 → 150); ชุดแฟล็กที่ GenJab
+  ใช้ (68 ตัว) อยู่ครบเหมือนเดิม — ไม่ต้องแก้โค้ด
+- โหลด `sd-master-95bb623-bin-win-vulkan-x64.zip` (31MB, sha256 ตรง digest)
+  → `sdcli-1173/bin/` + `sd-master-95bb623-bin-win-rocm-10.1.0-x64.zip` (293MB,
+  sha256 ตรง) → `sdcli-rocm-1173/bin/` (ก๊อปรันไทม์ทั้งชุดจาก `sdcli-rocm/bin`
+  แล้วทับด้วยไฟล์ใน zip ตามสูตรเดิม; local only, เพิ่ม .gitignore แล้ว)
+- ROCm ขยับจาก 1141 (e637c7b, 27 พ.ย.) → 1173 ทีเดียว (~13 release);
+  face-ref ยังพึ่ง fallback เดิม (alt → rocm → amuse) เพราะ upstream ถอด
+  `--ip-adapter*` ออกจาก CLI ตั้งแต่ 1141 (1173 ทั้งคู่ไม่มี flag นี้)
+- เทสผ่าน: 6 gate เขียว (generate fast/app/cloud 24/comfy 45/dual 13/meshy 10)
+  + เจนจริง seed 42 ผ่านทั้ง 3 (vulkan sd-turbo 256px / zimage 512px แมวส้ม
+  ตรง prompt / rocm sd-turbo 256px) + GUI smoke 15 วิรอด ไม่มี error.log
+- สลับแล้ว: user env `TEXT2IMAGE_SDCLI` → `sdcli-1173\bin\sd-cli.exe`
+  (ถอยกลับ = `sdcli-1171\...`) + `TEXT2IMAGE_SDCLI_ROCM` →
+  `sdcli-rocm-1173\bin\sd-cli.exe` (ถอยกลับ = `sdcli-rocm-1141\...`);
+  อัปเดต `sdcli-help.txt` เป็นของตัวใหม่แล้ว
