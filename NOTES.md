@@ -734,3 +734,24 @@
   (ถอยกลับ = `sdcli-1171\...`) + `TEXT2IMAGE_SDCLI_ROCM` →
   `sdcli-rocm-1173\bin\sd-cli.exe` (ถอยกลับ = `sdcli-rocm-1141\...`);
   อัปเดต `sdcli-help.txt` เป็นของตัวใหม่แล้ว
+
+## sd-cli 5fdf590 (master-1187) ทั้ง Vulkan + ROCm (4 ธ.ค. 2026, เครื่อง 8060S)
+- อัปจาก 1173 → 1187 (ออกคืน 3 ธ.ค.): 14 commit — เด่นคือแก้ VAE decode แครช
+  ที่ 2048px+ บน CUDA/HIP (#2492, ตรง backend ROCm), โหลดโมเดลอัตโนมัติ (#2490),
+  prefetch weights ตอน segmented execution (#2505), แก้ LoKR batch (#2507),
+  โน้ต Anima Turbo (#2501); ที่เหลือ server/vid_gen/docs/ci
+- CLI: ไม่มีแฟล็กโดนตัด มีเพิ่ม 4 ตัวจาก autodownload (`--autodl`,
+  `--download-threads`, `--allow-download-host`, `--allow-download-dir`)
+  (150 → 154 ทั้ง vulkan/rocm); ชุดแฟล็กที่ GenJab ใช้อยู่ครบเหมือนเดิม —
+  ไม่ต้องแก้โค้ด
+- โหลด `sd-master-5fdf590-bin-win-vulkan-x64.zip` (31MB, sha256 ตรง digest)
+  → `sdcli-1187/bin/` + `sd-master-5fdf590-bin-win-rocm-10.1.0-x64.zip` (295MB,
+  sha256 ตรง) → `sdcli-rocm-1187/bin/` (ก๊อปรันไทม์ทั้งชุดจาก `sdcli-rocm/bin`
+  แล้วทับด้วยไฟล์ใน zip ตามสูตรเดิม; local only, เพิ่ม .gitignore แล้ว)
+- เทสผ่าน: 6 gate เขียว (generate fast/app/cloud 24/comfy 45/dual 13/meshy 10)
+  + เจนจริง seed 42 ผ่านทั้ง 3 (vulkan sd-turbo 256px / zimage 512px แมวส้ม
+  ตรง prompt / rocm sd-turbo 256px) + GUI smoke 15 วิรอด ไม่มี error.log
+- สลับแล้ว: user env `TEXT2IMAGE_SDCLI` → `sdcli-1187\bin\sd-cli.exe`
+  (ถอยกลับ = `sdcli-1173\...`) + `TEXT2IMAGE_SDCLI_ROCM` →
+  `sdcli-rocm-1187\bin\sd-cli.exe` (ถอยกลับ = `sdcli-rocm-1173\...`);
+  อัปเดต `sdcli-help.txt` เป็นของตัวใหม่แล้ว
