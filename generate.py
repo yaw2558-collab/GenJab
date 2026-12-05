@@ -595,7 +595,8 @@ def _extra_args(files):
 # argv เสริมรายโมเดล — เติมท้ายคำสั่ง sd-cli เสมอ (เช่น โมเดลใหญ่เกิน VRAM ต้องรันบน CPU)
 MODEL_EXTRA_ARGS = {"llada-turbo": ["--offload-to-cpu"],  # TE 17.7GB เกิน VRAM 16GB
                     "minimax-h3-image": ["--offload-to-cpu", "--backend", "cpu", "--sampling-method", "euler", "--sigmas", "minimax-h3-image", "--rng", "cpu", "--flash-attn", "off,diffusion=on", "--vae-tiling"],
-                    "ernie-turbo": ["--sampling-method", "euler"]}
+                    "ernie-turbo": ["--sampling-method", "euler"],
+                    "boogu-turbo": ["--sampling-method", "euler"]}
 
 
 def list_sdxl_checkpoints():
@@ -610,7 +611,7 @@ def list_sdxl_checkpoints():
 
 def model_files(name):
     """คืน dict ของไฟล์โมเดล ({m} + ไฟล์เสริม llm/vae/clip_l/clip_g/t5xxl/llm_vision/audio_vae) —
-    รองรับ sd-turbo, sdxl-turbo, sdxl-base, anima-turbo, anima-base, anima-aesthetic, qwen21, qwen21-turbo, iris-3b, iris-turbo, flux2-dev, fibo2-turbo, moss-sft, minimax-h3, minimax-h3-image, wan22-5b, zimage-turbo, ernie-turbo."""
+    รองรับ sd-turbo, sdxl-turbo, sdxl-base, anima-turbo, anima-base, anima-aesthetic, qwen21, qwen21-turbo, iris-3b, iris-turbo, flux2-dev, fibo2-turbo, moss-sft, minimax-h3, minimax-h3-image, wan22-5b, zimage-turbo, ernie-turbo, boogu-turbo."""
     if name == "sd-turbo":
         if MODEL and os.path.isfile(MODEL):
             return {"m": MODEL}
@@ -800,6 +801,17 @@ def model_files(name):
             raise FileNotFoundError(
                 f"missing Ernie Image Turbo files: {missing} (load Ernie Image Turbo model in Amuse first)")
         return f
+    if name == "boogu-turbo":
+        # Boogu Image Turbo (safetensors bf16 19GB, Amuse) + Qwen3VL-8B + Flux1 VAE (ตาม template Boogu_Turbo_CPP)
+        f = {"diffusion": amuse_path("diffusion", "boogu_image_turbo_hotfix_bf16.safetensors"),
+             "llm": amuse_path("text_encoder", "Qwen3VL-8B-Instruct-Q8_0.gguf"),
+             "vae": amuse_path("vae", "Flux1",
+                                 "diffusion_pytorch_model.safetensors")}
+        missing = [k for k, p in f.items() if not os.path.isfile(p)]
+        if missing:
+            raise FileNotFoundError(
+                f"missing Boogu Image Turbo files: {missing} (load Boogu Image Turbo model in Amuse first)")
+        return f
     if name == "minimax-h3":
         # MiniMax-H3 (วิดีโอ): diffusion GGUF + LLM Qwen3VL-32B + video VAE + audio VAE
         # ตรงกับที่ Amuse โหลดในล็อก StableDiffusionCpp (MiniMax H3 AV FLOW mode)
@@ -877,7 +889,7 @@ def model_files(name):
         if not m:
             m = amuse_path("diffusion", anima_models[name][0])
     else:
-        raise ValueError(f"โมเดลไม่รู้จัก: {name} (มี: sd-turbo, sdxl-turbo, sdxl-base, anima-turbo, anima-base, anima-aesthetic, qwen21, qwen21-turbo, iris-3b, iris-turbo, flux2-dev, fibo2-turbo, moss-sft, minimax-h3, minimax-h3-image, wan22-5b, zimage-turbo, ernie-turbo)")
+        raise ValueError(f"โมเดลไม่รู้จัก: {name} (มี: sd-turbo, sdxl-turbo, sdxl-base, anima-turbo, anima-base, anima-aesthetic, qwen21, qwen21-turbo, iris-3b, iris-turbo, flux2-dev, fibo2-turbo, moss-sft, minimax-h3, minimax-h3-image, wan22-5b, zimage-turbo, ernie-turbo, boogu-turbo)")
     f = {"m": m,
          "llm": amuse_path("text_encoder", "Qwen3-0.6B-Q8_0.gguf"),
          "vae": amuse_path("vae", "QwenImage",
@@ -1991,7 +2003,7 @@ def main():
     ap.add_argument("--model", default="sd-turbo",
                     choices=["sd-turbo", "sdxl-turbo", "sdxl-base", "anima-turbo", "anima-base", "anima-aesthetic",
                     "anima-fwaun-v6", "anima-schnitza-v2", "anima-lumia-turbo", "anima-icebergmix-turbo", "anima-lavender",
-                    "qwen21", "qwen21-turbo", "iris-3b", "iris-turbo", "flux2-dev", "fibo2-turbo", "minimax-h3", "minimax-h3-image", "wan22-5b", "zimage-turbo", "llada-turbo", "ernie-turbo"]
+                    "qwen21", "qwen21-turbo", "iris-3b", "iris-turbo", "flux2-dev", "fibo2-turbo", "minimax-h3", "minimax-h3-image", "wan22-5b", "zimage-turbo", "llada-turbo", "ernie-turbo", "boogu-turbo"]
                     + [CUSTOM_SDXL_PREFIX + s for s in list_sdxl_checkpoints()])
     ap.add_argument("--count", type=int, default=1, help="จำนวนรูป/คลิปต่อครั้ง (รูปโหลดโมเดลครั้งเดียว)")
     ap.add_argument("--backend", default="sd-cli", choices=["sd-cli", "comfy"],

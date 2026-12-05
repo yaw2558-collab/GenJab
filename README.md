@@ -228,6 +228,9 @@ python app.py
 - โมเดล **Ernie Image Turbo** (1024px เร็ว 8 steps CFG 1.0): ใช้ไฟล์ของ Amuse
   (`diffusion_models\ernie-image-turbo-Q8_0.gguf` + `text_encoders\Ministral-3-3B-Instruct-2512-Q8_0.gguf`
   + `vae\Flux2\...`) — ต้องเคยโหลดโมเดลนี้ในแอป Amuse มาก่อน
+- โมเดล **Boogu Image Turbo** (1024px ช้า ~3 นาที 4 steps CFG 1.0): ใช้ไฟล์ของ Amuse
+  (`diffusion_models\boogu_image_turbo_hotfix_bf16.safetensors` 19GB + `text_encoders\Qwen3VL-8B-Instruct-Q8_0.gguf`
+  + `vae\Flux1\...`) — ต้องเคยโหลดโมเดลนี้ในแอป Amuse มาก่อน
 
 ## หมายเหตุ
 

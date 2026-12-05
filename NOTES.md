@@ -828,5 +828,10 @@
 - NoobAI/animagine เช็ก header แล้วเป็น SDXL ไฟล์เดี่ยว (2514 tensors) —
   ก๊อปเข้า models/sdxl/ ขึ้นเมนูเอง (ค่าเริ่ม 25 steps CFG 5)
 - boogu 19GB (user ให้ลบถ้าใช้ไม่ได้): ลองแล้วใช้ได้ — อ่านออก + TE Qwen3VL-8B
-  ถูก (4 steps 512px ได้แมวคม, ~80 วิ, step แรกช้า 66 วิเพราะคอมไพล์ shader
-  ครั้งแรก step ต่อไป ~5 วิ) — สรุปเก็บไว้ ไม่ลบ (ยังไม่ต่อเข้าเมนู)
+  ถูก (4 steps 512px ได้แมวคม ~80 วิ; 1024px ~3 นาที ภาพสวย) สรุปเก็บไว้ ไม่ลบ —
+  ต่อเข้าเมนูแล้วตามคำสั่ง (model_files + MODEL_IDS/SIZES/DEFAULTS + pin euler + เทส)
+- SD 3.5 Large (local): ต่อไม่ได้ — รวม transformer 2 shards เป็นไฟล์เดี่ยวแล้ว
+  (สคริปต์ `merge_sd35_transformer.py` เก็บไว้ใช้ทีหลัง) แต่ sd-cli จับตระกูลไม่ได้
+  (อ่านซอร์สแล้ว detector รู้จักแค่คีย์ `joint_blocks` ของ SD3/Medium ส่วน Large
+  ใช้ `transformer_blocks` 38 บล็อก — ต้องรอ upstream เพิ่ม loader; ลบไฟล์รวม 15GB
+  ทิ้งแล้ว) — อยากใช้ SD3.5 ให้ใช้ `comfy-sd35-large` ฝั่งเซิร์ฟเวอร์แทน
