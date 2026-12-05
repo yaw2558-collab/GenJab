@@ -34,6 +34,7 @@ import comfy_client
 import audio_gen
 import local_llm
 import meshy_gen
+import local3d_gen
 from cloud_translate import has_thai
 import sd_server
 
@@ -336,6 +337,11 @@ class App(ctk.CTk):
         self.meshy_btn = ctk.CTkButton(topbar, text="ส่งไปทำ 3D", font=BODY_FONT, width=110,
                                        command=self.on_make_3d)
         self.meshy_btn.pack(side="right", padx=(0, 8))
+        self._engine3d_labels = [local3d_gen.ENGINE3D_LABELS[e] for e in local3d_gen.ENGINE3D_IDS]
+        self.engine3d_menu = ctk.CTkOptionMenu(topbar, values=self._engine3d_labels,
+                                               font=BODY_FONT, width=150)
+        self.engine3d_menu.set(local3d_gen.engine3d_label("meshy"))
+        self.engine3d_menu.pack(side="right", padx=(0, 4))
         self.upscale_btn = ctk.CTkButton(topbar, text="ขยายรูป", font=BODY_FONT, width=80,
                                          command=self.on_upscale)
         self.upscale_btn.pack(side="right", padx=(0, 4))
@@ -388,6 +394,7 @@ class App(ctk.CTk):
             "upscaler": self.upscaler_menu.get(),
             "extend_secs": self.extend_secs.get(),
             "engine": engine_id(self.engine.get()),
+            "engine3d": local3d_gen.engine3d_id(self.engine3d_menu.get()),
             "keep_model": bool(self.keep_model.get()),
             "translate_local": bool(self.translate_local.get()),
         }
@@ -434,6 +441,7 @@ class App(ctk.CTk):
         self.extend_secs.set(s["extend_secs"] if s["extend_secs"] in EXTEND_DURATIONS else "1")
         eng = engine_label(s["engine"])
         self.engine.set(eng if eng in self._engine_labels else engine_label(DEFAULT_ENGINE))
+        self._restore_engine3d(s)
         if s.get("keep_model", True):
             self.keep_model.select()
         else:
@@ -443,6 +451,12 @@ class App(ctk.CTk):
         else:
             self.translate_local.deselect()
         self._apply_mode()
+
+    def _restore_engine3d(self, s):
+        """ตั้งเมนู engine ทำ 3D จาก settings — ค่าพังกลับ local."""
+        label = local3d_gen.engine3d_label(s.get("engine3d", "meshy"))
+        self.engine3d_menu.set(label if label in self._engine3d_labels
+                               else local3d_gen.engine3d_label("meshy"))
 
     def on_close(self):
         try:
@@ -1357,10 +1371,17 @@ class App(ctk.CTk):
         self.status.configure(text=f"ก๊อป {os.path.basename(dest)} ไปโฟลเดอร์ kinolocal แล้ว — ลากเข้า KinoLocal ได้เลย")
 
     def on_make_3d(self):
-        """ส่งรูปที่โชว์อยู่ไปขึ้นโมเดล 3D ด้วย meshy-cli — เช็คราคาก่อนถามยืนยัน แล้วทำในเธรดแยก."""
+        """ส่งรูปที่โชว์อยู่ไปขึ้นโมเดล 3D — local ฟรีหรือ meshy-cli ตามเมนู, ทำในเธรดแยก."""
         if self.btn.cget("state") == "disabled":
             self.status.configure(text="รองานที่ทำอยู่เสร็จก่อน")
             return
+        if local3d_gen.engine3d_id(self.engine3d_menu.get()) == "local":
+            self._make_3d_local()
+        else:
+            self._make_3d_meshy()
+
+    def _make_3d_meshy(self):
+        """ทาง Meshy API — เช็คราคาก่อนถามยืนยัน แล้วทำในเธรดแยก."""
         if not meshy_gen.available():
             messagebox.showinfo("ส่งไปทำ 3D", meshy_gen.INSTALL_HINT)
             return
@@ -1372,6 +1393,22 @@ class App(ctk.CTk):
         self.status.configure(text="กำลังเช็คราคา Meshy...")
         self.progress.start()
         threading.Thread(target=self.work_meshy, args=(self.current_path,),
+                         daemon=True).start()
+
+    def _make_3d_local(self):
+        """ทาง local ฟรี — TripoSR + Blender ทำงานในเธรดแยก."""
+        if not local3d_gen.available():
+            messagebox.showinfo("ส่งไปทำ 3D", local3d_gen.missing_hint())
+            return
+        if not self.current_path or not os.path.isfile(self.current_path):
+            self.status.configure(text="ไม่มีรูปให้ส่ง")
+            return
+        self.save_current_settings()
+        self.btn.configure(state="disabled")
+        self.meshy_btn.configure(state="disabled")
+        self.status.configure(text="กำลังทำ 3D ในเครื่อง...")
+        self.progress.start()
+        threading.Thread(target=self.work_local3d, args=(self.current_path,),
                          daemon=True).start()
 
     def work_meshy(self, image):
@@ -1415,6 +1452,43 @@ class App(ctk.CTk):
             os.startfile(glb)  # เปิดด้วยแอปที่ผูก .glb ไว้ (Meshy Desktop)
         except OSError:
             pass
+        self._gen_done()
+        self.progress.stop()
+
+    def work_local3d(self, image):
+        """เจน 3D ในเครื่อง (เธรดแยก) — รายงานขั้นผ่าน status แล้วโชว์พรีวิวบนจอ."""
+        try:
+            out_dir = local3d_gen.export_dir(self.out_dir, image)
+            got = local3d_gen.make_3d(
+                image, out_dir,
+                on_stage=lambda s: self.after(0, self._local3d_status, s))
+            self.after(0, self.show_local3d_result, got)
+        except Exception as e:  # noqa: BLE001
+            self.after(0, self.show_error, str(e))
+
+    def _local3d_status(self, stage):
+        self.status.configure(text={
+            "gen": "กำลังเจน mesh จากรูป (TripoSR หลายนาที)...",
+            "check": "กำลังตรวจ/ซ่อมโมเดลด้วย Blender...",
+            "render": "กำลังเรนเดอร์พรีวิว 4 มุม...",
+            "sheet": "กำลังรวมรูปพรีวิว...",
+        }.get(stage, "กำลังทำ 3D ในเครื่อง..."))
+
+    def show_local3d_result(self, got):
+        """โชว์พรีวิว 4 มุมบนจอใหญ่ — ไม่แตะ current_path (แบบเดียวกับผล Meshy)."""
+        try:
+            img = Image.open(got["preview"]).convert("RGB")
+        except Exception as e:  # noqa: BLE001
+            self.show_error(f"เปิดรูปพรีวิวไม่ได้: {e}")
+            return
+        self.display(img, os.path.basename(got["preview"]))
+        rep = got.get("report") or {}
+        mm = rep.get("print_mm") or []
+        size_txt = "%.0fx%.0fx%.0f มม" % tuple(mm) if len(mm) == 3 else ""
+        holes = (rep.get("after") or {}).get("hole_edges", "?")
+        tight = "ตันพร้อมพิมพ์" if rep.get("watertight") else ("รูรั่ว %s จุด" % holes)
+        self.status.configure(text="เสร็จ! %s + %s (%s %s)" % (
+            os.path.basename(got["glb"]), os.path.basename(got["stl"]), size_txt, tight))
         self._gen_done()
         self.progress.stop()
 

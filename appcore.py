@@ -258,7 +258,8 @@ def default_settings():
             "out_dir": "", "mode": MODE_TXT, "init_img": "",
             "style": NO_STYLE, "strength": 0.6,
             "keep_face": False, "face_strength": 0.6, "upscaler": "", "extend_secs": "1",
-            "engine": DEFAULT_ENGINE, "keep_model": True, "translate_local": True}
+            "engine": DEFAULT_ENGINE, "engine3d": "meshy",
+            "keep_model": True, "translate_local": True}
 
 
 def load_settings():
@@ -331,6 +332,8 @@ def normalize_settings(d):
         s["upscaler"] = str(d["upscaler"])
     s["extend_secs"] = str(d.get("extend_secs", "")) if str(d.get("extend_secs", "")) in EXTEND_DURATIONS else "1"
     s["engine"] = d.get("engine", "") if d.get("engine", "") in ENGINES else DEFAULT_ENGINE
+    e3 = d.get("engine3d", "")
+    s["engine3d"] = e3 if e3 in ("local", "meshy") else "meshy"
     s["keep_model"] = d.get("keep_model", True) is not False
     s["translate_local"] = d.get("translate_local", True) is not False
     return s

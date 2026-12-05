@@ -315,7 +315,8 @@ FULL_SETTINGS = {"prompt": "a cat astronaut", "negative": "blurry",
                  "mode": "แปลงรูป", "init_img": "C:/tmp/in.png",
                  "style": "สงกรานต์", "strength": 0.6,
                  "keep_face": True, "face_strength": 0.7, "upscaler": "RealESRGAN_x4plus", "extend_secs": "5",
-                 "engine": "alt", "keep_model": False, "translate_local": False}
+                 "engine": "alt", "engine3d": "meshy",
+                 "keep_model": False, "translate_local": False}
 
 
 def test_settings_roundtrip():
@@ -338,7 +339,7 @@ def test_normalize_settings_falls_back():
            "ratio": "2:3", "count": "9", "lora": 7, "lora_strength": 99,
            "steps": -5, "cfg": 0.0, "seed": 0, "out_dir": 5,
            "mode": "ลบรูป", "init_img": 5, "style": "ไม่มี", "strength": 99,
-           "keep_face": "yes", "face_strength": 5, "engine": "nope"}
+           "keep_face": "yes", "face_strength": 5, "engine": "nope", "engine3d": "nope"}
     got = normalize_settings(bad)
     assert got["prompt"] == "123" and got["negative"] == "None"
     assert got["model"] == "sd-turbo" and got["size"] == "512"
@@ -399,7 +400,8 @@ def test_collect_settings_maps_widgets():
         style=Get("สงกรานต์"), strength=Get(0.6), init_img_path="C:/tmp/in.png",
         keep_face=Get(1), face_strength=Get(0.7),
         upscaler_menu=Get("RealESRGAN_x4plus"), extend_secs=Get("5"),
-        engine=Get(engine_label("amuse")), keep_model=Get(1), translate_local=Get(0))
+        engine=Get(engine_label("amuse")), engine3d_menu=Get("Meshy API (เสีย credits)"),
+        keep_model=Get(1), translate_local=Get(0))
     assert App.collect_settings(self) == {
         "prompt": "a cat", "negative": "blurry", "model": "anima-turbo",
         "size": "1024", "ratio": "9:16", "count": "4", "lora": "some-lora",
@@ -407,7 +409,8 @@ def test_collect_settings_maps_widgets():
         "out_dir": "mydir", "mode": "แปลงรูป", "init_img": "C:/tmp/in.png",
         "style": "สงกรานต์", "strength": 0.6,
         "keep_face": True, "face_strength": 0.7, "upscaler": "RealESRGAN_x4plus", "extend_secs": "5",
-        "engine": "amuse", "keep_model": True, "translate_local": False}
+        "engine": "amuse", "engine3d": "meshy",
+        "keep_model": True, "translate_local": False}
 
 
 def test_engine_labels_roundtrip():
@@ -486,8 +489,10 @@ def test_restore_settings_applies():
             strength=W(0.6), strength_val=W(), btn=W(), size_label=W(),
             keep_face=W(), face_strength=W(0.6), face_strength_val=W(), extend_secs=W(),
             engine=W(), _engine_labels=[engine_label("amuse"), engine_label("alt")],
+            engine3d_menu=W(), _engine3d_labels=["3D ในเครื่อง (ฟรี)", "Meshy API (เสีย credits)"],
             keep_model=W(), translate_local=W(), _lora_names=["(ไม่ใช้)", "my-lora"])
         ns._apply_mode = types.MethodType(App._apply_mode, ns)
+        ns._restore_engine3d = types.MethodType(App._restore_engine3d, ns)
         return ns
 
     with tempfile.TemporaryDirectory() as td:
@@ -1066,6 +1071,28 @@ def test_custom_sdxl_in_menu():
         del appcore.MODEL_DEFAULTS["sdxl:myXL"]
 
 
+def test_engine3d_setting():
+    import types
+    from app import App
+    from appcore import normalize_settings
+
+    class W:
+        def __init__(self):
+            self.v = ""
+        def set(self, v):
+            self.v = v
+
+    assert normalize_settings({"engine3d": "meshy"})["engine3d"] == "meshy"
+    assert normalize_settings({"engine3d": "nope"})["engine3d"] == "meshy"
+    assert normalize_settings({})["engine3d"] == "meshy"
+    ns = types.SimpleNamespace(engine3d_menu=W(),
+                               _engine3d_labels=["3D ในเครื่อง (ฟรี)", "Meshy API (เสีย credits)"])
+    App._restore_engine3d(ns, {"engine3d": "local"})
+    assert ns.engine3d_menu.v == "3D ในเครื่อง (ฟรี)"
+    App._restore_engine3d(ns, {"engine3d": "nope"})
+    assert ns.engine3d_menu.v == "Meshy API (เสีย credits)"
+
+
 if __name__ == "__main__":
     test_next_path_empty_dir()
     test_next_path_skips_existing()
@@ -1120,4 +1147,5 @@ if __name__ == "__main__":
     test_on_model_change_comfy_strips_lora()
     test_on_model_change_comfy_keeps_server_lora()
     test_on_model_change_comfy_strips_flux_lora()
+    test_engine3d_setting()
     print("app logic OK")
