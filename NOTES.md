@@ -816,3 +816,17 @@
   8060S (`cuda_available` True) TripoSR รันจบ — แต่ช้ากว่า CPU (1:51 เทียบ
   0:46, รันโมเดล 33 วิเทียบ 10 วิ + MIOpen เตือนขาด tuning DB) —
   สรุปใช้ CPU ต่อไป ไม่สลับ (ลบ env ทดสอบแล้ว)
+
+## ต่อ ernie-image-turbo + SDXL ใหม่เข้า GenJab (5 ธ.ค. 2026, เครื่อง 8060S)
+- ของใหม่ใน Amuse วันนี้: ernie-image-turbo-Q8_0 (8GB) + Ministral-3-3B TE,
+  MOSS-Image-SFT (ใช้ได้เลย เมนูมีอยู่แล้ว), NoobAI-XL-v1.1 + animagine-xl-4.0-opt (28 พ.ย.)
+- ernie เคยอ่านไม่ออก (sd-cli รุ่นเก่า) — ลองใหม่กับ 1195 ผ่าน: สูตรตาม template
+  Ernie_Image_Turbo_CPP (Ministral-3B + Flux2 VAE), 8 steps 1024px CFG 1.0 euler
+  ได้รูปคม, ใช้ได้ทุก engine (ลอง Amuse bundled ด้วย) — ต่อเข้าเมนูแล้ว
+  (model_files + MODEL_IDS/SIZES/DEFAULTS + EXTRA_ARGS pin euler + เทส files/argv)
+  + แก้โน้ตเก่าใน README ที่บอกว่าอ่านไม่ออก
+- NoobAI/animagine เช็ก header แล้วเป็น SDXL ไฟล์เดี่ยว (2514 tensors) —
+  ก๊อปเข้า models/sdxl/ ขึ้นเมนูเอง (ค่าเริ่ม 25 steps CFG 5)
+- boogu 19GB (user ให้ลบถ้าใช้ไม่ได้): ลองแล้วใช้ได้ — อ่านออก + TE Qwen3VL-8B
+  ถูก (4 steps 512px ได้แมวคม, ~80 วิ, step แรกช้า 66 วิเพราะคอมไพล์ shader
+  ครั้งแรก step ต่อไป ~5 วิ) — สรุปเก็บไว้ ไม่ลบ (ยังไม่ต่อเข้าเมนู)

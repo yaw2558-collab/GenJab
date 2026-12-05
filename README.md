@@ -225,11 +225,15 @@ python app.py
   และ `RealESRGAN_x4plus_anime_6B.pth` (~17MB, v0.2.2.4) สำหรับรูปการ์ตูน/อนิเมะ ~1.3 วิ/รูป (ขยาย 4 เท่า)
   — เปลี่ยน path ได้ผ่าน env `TEXT2IMAGE_UPSCALER` (ไฟล์ `.onnx` ในโฟลเดอร์ Upscale ของ Amuse ใช้กับ sd-cli ไม่ได้)
 
+- โมเดล **Ernie Image Turbo** (1024px เร็ว 8 steps CFG 1.0): ใช้ไฟล์ของ Amuse
+  (`diffusion_models\ernie-image-turbo-Q8_0.gguf` + `text_encoders\Ministral-3-3B-Instruct-2512-Q8_0.gguf`
+  + `vae\Flux2\...`) — ต้องเคยโหลดโมเดลนี้ในแอป Amuse มาก่อน
+
 ## หมายเหตุ
 
 - SD-Turbo ใช้ steps แค่ 1–8 (default 4) กับ CFG 1.0 — เพิ่ม steps ไม่ได้รูปดีขึ้นแบบ SD ปกติ
 - GUI เลือกขนาดรูปได้ (ตัวเลข = ด้านยาว, SD-Turbo สูงสุด 1024 / Anima Turbo สูงสุด 1344) + สัดส่วน 1:1 จัตุรัส / 3:4 แนวตั้ง / 9:16 แนวตั้งมือถือ / 16:9 แนวนอน (เช่น 512 + 3:4 = 384x512) + ช่อง negative prompt (ต้องดัน CFG > 1 ถึงมีผล เพราะ CFG 1.0 ปิด guidance)
-- ไฟล์ `lens_turbo` / `ernie-image-turbo` ในโฟลเดอร์ Amuse เป็นฟอร์แมตเฉพาะของ Amuse — `sd-cli.exe` ตัวที่ยืมมาอ่านไม่ออก (ลองแล้ว) เลยยังต่อเข้าโปรเจกต์ไม่ได้ ต้องเจนสองตัวนั้นในแอป Amuse โดยตรง
+- ไฟล์ `lens_turbo` ในโฟลเดอร์ Amuse เป็นฟอร์แมตเฉพาะของ Amuse — `sd-cli.exe` อ่านไม่ออก (ลองแล้ว) ต้องเจนในแอป Amuse โดยตรง (ส่วน `ernie-image-turbo` อ่านออกแล้วตั้งแต่ sd-cli 1195 — ต่อเข้าเมนู GenJab แล้ว)
 - LoRA: เลือกใน GUI ได้ (รายชื่อจากโฟลเดอร์ Amuse `LoraAdapter` + `loras/`) หรือ CLI `--lora anima-turbo-lora-v0.2 --lora-strength 0.8` — **LoRA ต้องตรงสถาปัตยกรรมโมเดล** (เช่น `anima-*` ใช้กับ Anima เท่านั้น) — โปรแกรมดูตระกูลจากข้างในไฟล์ LoRA: เปลี่ยนโมเดลแล้ว LoRA ไม่ตรงรุ่นถูกเอาออกให้ และกดเจนด้วย LoRA ผิดรุ่นจะขึ้นเตือน
 - แถบ "การใช้งานเครื่อง" ใต้ปุ่มเจนรูปแสดง CPU / GPU / RAM อัปเดตทุก 2 วินาที (GPU รวม VRAM ที่ใช้อยู่ — อ่านผ่าน Windows Performance Counter ไม่ต้องลงอะไรเพิ่ม ถ้าอ่านไม่ได้ขึ้น — แผงซ้ายเลื่อนดูได้ถ้าจอเล็ก)
 - พิมพ์ prompt ภาษาอังกฤษจะได้รูปตรงกว่า
