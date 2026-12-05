@@ -756,6 +756,28 @@
   `sdcli-rocm-1187\bin\sd-cli.exe` (ถอยกลับ = `sdcli-rocm-1173\...`);
   อัปเดต `sdcli-help.txt` เป็นของตัวใหม่แล้ว
 
+## เช็กอัพเดตอัตโนมัติตอนเปิดเครื่อง + sd-cli 1195 (5 ธ.ค. 2026, เครื่อง 8060S)
+- ของใหม่: `check_updates.py` (stdlib ล้วน) ทำ 2 อย่างต่อรอบ — (1) `git pull
+  --ff-only` (ข้ามถ้ามีงานค้าง/คอมมิตโลคัล; ไฟล์ที่สคริปต์เจนเอง
+  `sdcli-help.txt`/`.gitignore` pull ทับได้เลย) (2) เทียบ release `master-N`
+  ล่าสุดของ leejet/stable-diffusion.cpp กับ `sdcli-*/` ถ้ามีใหม่กว่า → โหลด zip
+  (vulkan 31MB + rocm 295MB) → ตรวจ sha256 เทียบ digest ของ release → แตกไฟล์
+  (rocm ก๊อปรันไทม์ชุดเดิมแล้วทับตามสูตรเดิม) → รัน `--help` + เทียบแฟล็กที่โค้ด
+  GenJab ใช้ → smoke เจนจริง sd-turbo 256px 2 steps → ผ่านหมดค่อยสลับ env
+  (ของเก่าเก็บไว้ถอยกลับได้) — บันทึก `update.log` + toast เฉพาะตอนมีอะไร
+  เปลี่ยน/ล้มเหลว; `test_check_updates.py` 11 เคส (mock ไม่ใช้เน็ต)
+- บูต: Scheduled Task `GenJabUpdate` (AtLogOn + delay 2 นาที, `pythonw.exe
+  check_updates.py`, ลองสั่งรันแล้ว exit 0 + log ครบ) — ปิดด้วย
+  `Unregister-ScheduledTask -TaskName GenJabUpdate`; รันมือด้วย
+  `check_updates.py --check` (ดูอย่างเดียว) / `--git-only` / `--sdcli-only` /
+  `--skip-smoke` / `--no-switch`
+- รอบแรกอัปจริง 1187 → 1195 (f036d77, ออกคืน 4 ธ.ค.) ทั้ง 2 ช่อง: แฟล็ก
+  เพิ่ม/ตัด 0 ตัวทั้งคู่, smoke ผ่าน (vulkan 86,421 / rocm 85,219 bytes),
+  สลับ env แล้วทั้งคู่ (ถอยกลับ = ชี้ไป `sdcli-1187` / `sdcli-rocm-1187`),
+  อัปเดต `sdcli-help.txt` + `.gitignore` แล้ว; กับดักที่เจอ: `print` ลูกศร →
+  บน console cp874 ทำสคริปต์ตายกลางรอบ (แก้ด้วย fallback ascii +
+  ดัก exception รอบบูตไม่ให้ traceback หลุด)
+
 ## ทำ 3D ในเครื่องฟรี + พรีวิวใน GenJab (5 ธ.ค. 2026, เครื่อง 8060S)
 - user อยากได้แบบ Meshy: ทำโมเดลแล้วโชว์ใน GenJab — สรุปสโคปที่ถามแล้ว:
   จากรูปที่เจนอยู่ + ฟรีในเครื่อง (ไม่เสีย credits) + พรีวิวบนจอ GenJab

@@ -34,6 +34,15 @@ UI โทนดาร์ก: แผงควบคุมซ้าย (prompt / n
 ("สลับไปคลาวด์" / "สลับไปเครื่องนี้") ไม่ต้องปิดเปิดใหม่เอง
 (`--local` / `--cloud` ข้ามหน้าเลือก, จำฝั่งล่าสุดไว้ใน `dual_settings.json`)
 
+## อัพเดตอัตโนมัติตอนเปิดเครื่อง
+
+Scheduled Task `GenJabUpdate` สั่งรัน `check_updates.py` ทุกครั้งที่ล็อกอิน
+(หน่วง 2 นาทีให้เน็ตพร้อม) — อัปโค้ด (`git pull`, ข้ามถ้ามีงานค้าง) +
+โหลดบิลด์ sd-cli `master-N` ใหม่ (ตรวจ sha256 + เทียบแฟล็ก + เจนทดสอบก่อนสลับ
+env ของเก่าเก็บไว้ถอยกลับได้) ดูผลที่ `update.log` (มีอะไรเปลี่ยนจะมีแจ้งเตือน
+Windows) — รันมือ: `python check_updates.py --check` (ดูอย่างเดียว),
+`--git-only`, `--sdcli-only`, `--skip-smoke`, `--no-switch`
+
 ## Backend ComfyUI (เอนจินที่สอง — เฟส 1: txt2img ตระกูล checkpoint)
 
 เจนผ่าน ComfyUI Server ที่รันบน ROCm แทน sd-cli — ได้ ecosystem ฝั่ง ComfyUI
@@ -154,6 +163,7 @@ python app.py
 - `test_app.py` — เทส logic ฝั่งแอป (`python test_app.py`)
 - `convert_anima_base.py` — แปลงชื่อ tensor ของ Anima จาก Amuse (`net.*`) ให้ sd-cli อ่านได้ (รันครั้งเดียวต่อโมเดล: ไม่ใส่อะไร = anima-base, `anima-lavender` = Light Lavender)
 - `requirements.txt` — ไลบรารีที่ใช้ (pillow + customtkinter + send2trash)
+- `check_updates.py` — เช็กอัพเดตตอนเปิดเครื่อง (git pull + บิลด์ sd-cli ใหม่ + สลับ env) + `test_check_updates.py`
 - `local3d_gen.py` — ท่อทำ 3D ในเครื่องฟรี (TripoSR→Blender ตรวจ/export→เรนเดอร์พรีวิว) + `setup_local3d.py` (ติดตั้ง env ครั้งเดียว) + `blender_3d/` (สคริปต์ bpy 2 ตัว) + `test_local3d.py` (13 เคส mock)
 
 ## สิ่งที่ต้องมีในเครื่อง
