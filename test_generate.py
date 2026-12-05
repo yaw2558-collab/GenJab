@@ -1352,6 +1352,158 @@ def test_txt2img_moss_sft_argv():
     assert cmd[cmd.index("--tokenizer") + 1].endswith("tokenizer.json"), cmd
 
 
+def test_model_files_ernie_turbo():
+    import os
+    import tempfile
+    import generate
+    from generate import model_files
+    with tempfile.TemporaryDirectory() as td:
+        diff = os.path.join(td, "diffusion_models")
+        te = os.path.join(td, "text_encoders")
+        ae = os.path.join(td, "vae", "Flux2")
+        os.makedirs(diff)
+        os.makedirs(te)
+        os.makedirs(ae)
+        want = {"diffusion": os.path.join(diff, "ernie-image-turbo-Q8_0.gguf"),
+                "llm": os.path.join(te, "Ministral-3-3B-Instruct-2512-Q8_0.gguf"),
+                "vae": os.path.join(ae, "diffusion_pytorch_model.safetensors")}
+        for p in want.values():
+            open(p, "w").close()
+        old = generate.AMUSE_MODELS
+        generate.AMUSE_MODELS = td
+        try:
+            assert model_files("ernie-turbo") == want
+            os.remove(want["llm"])
+            try:
+                model_files("ernie-turbo")
+            except FileNotFoundError:
+                pass
+            else:
+                raise AssertionError("llm missing should raise FileNotFoundError")
+        finally:
+            generate.AMUSE_MODELS = old
+
+
+def test_txt2img_ernie_turbo_argv():
+    import os
+    import subprocess
+    import tempfile
+    import types
+    import generate
+    from generate import txt2img
+    from PIL import Image
+    calls = []
+    real_run = subprocess.run
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        out = cmd[cmd.index("-o") + 1]
+        Image.new("RGB", (8, 8)).save(out)
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    with tempfile.TemporaryDirectory() as td:
+        diff = os.path.join(td, "diffusion_models")
+        te = os.path.join(td, "text_encoders")
+        ae = os.path.join(td, "vae", "Flux2")
+        os.makedirs(diff)
+        os.makedirs(te)
+        os.makedirs(ae)
+        open(os.path.join(diff, "ernie-image-turbo-Q8_0.gguf"), "w").close()
+        open(os.path.join(te, "Ministral-3-3B-Instruct-2512-Q8_0.gguf"), "w").close()
+        open(os.path.join(ae, "diffusion_pytorch_model.safetensors"), "w").close()
+        fake_cli = os.path.join(td, "sd-cli.exe")
+        open(fake_cli, "w").close()
+        old_cli, old_amuse = generate.SD_CLI, generate.AMUSE_MODELS
+        generate.SD_CLI, generate.AMUSE_MODELS = fake_cli, td
+        subprocess.run = fake_run
+        try:
+            txt2img("a cat astronaut", steps=1, size=256, seed=7, model="ernie-turbo")
+        finally:
+            subprocess.run = real_run
+            generate.SD_CLI, generate.AMUSE_MODELS = old_cli, old_amuse
+    cmd = calls[0]
+    assert cmd[cmd.index("--diffusion-model") + 1].endswith("ernie-image-turbo-Q8_0.gguf"), cmd
+    assert cmd[cmd.index("--llm") + 1].endswith("Ministral-3-3B-Instruct-2512-Q8_0.gguf"), cmd
+    assert cmd[cmd.index("--vae") + 1].endswith("diffusion_pytorch_model.safetensors"), cmd
+    assert cmd[cmd.index("--sampling-method") + 1] == "euler", cmd
+
+
+def test_model_files_boogu_turbo():
+    import os
+    import tempfile
+    import generate
+    from generate import model_files
+    with tempfile.TemporaryDirectory() as td:
+        diff = os.path.join(td, "diffusion_models")
+        te = os.path.join(td, "text_encoders")
+        ae = os.path.join(td, "vae", "Flux1")
+        os.makedirs(diff)
+        os.makedirs(te)
+        os.makedirs(ae)
+        want = {"diffusion": os.path.join(diff, "boogu_image_turbo_hotfix_bf16.safetensors"),
+                "llm": os.path.join(te, "Qwen3VL-8B-Instruct-Q8_0.gguf"),
+                "vae": os.path.join(ae, "diffusion_pytorch_model.safetensors")}
+        for p in want.values():
+            open(p, "w").close()
+        old = generate.AMUSE_MODELS
+        generate.AMUSE_MODELS = td
+        try:
+            assert model_files("boogu-turbo") == want
+            os.remove(want["diffusion"])
+            try:
+                model_files("boogu-turbo")
+            except FileNotFoundError:
+                pass
+            else:
+                raise AssertionError("diffusion missing should raise FileNotFoundError")
+        finally:
+            generate.AMUSE_MODELS = old
+
+
+def test_txt2img_boogu_turbo_argv():
+    import os
+    import subprocess
+    import tempfile
+    import types
+    import generate
+    from generate import txt2img
+    from PIL import Image
+    calls = []
+    real_run = subprocess.run
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        out = cmd[cmd.index("-o") + 1]
+        Image.new("RGB", (8, 8)).save(out)
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    with tempfile.TemporaryDirectory() as td:
+        diff = os.path.join(td, "diffusion_models")
+        te = os.path.join(td, "text_encoders")
+        ae = os.path.join(td, "vae", "Flux1")
+        os.makedirs(diff)
+        os.makedirs(te)
+        os.makedirs(ae)
+        open(os.path.join(diff, "boogu_image_turbo_hotfix_bf16.safetensors"), "w").close()
+        open(os.path.join(te, "Qwen3VL-8B-Instruct-Q8_0.gguf"), "w").close()
+        open(os.path.join(ae, "diffusion_pytorch_model.safetensors"), "w").close()
+        fake_cli = os.path.join(td, "sd-cli.exe")
+        open(fake_cli, "w").close()
+        old_cli, old_amuse = generate.SD_CLI, generate.AMUSE_MODELS
+        generate.SD_CLI, generate.AMUSE_MODELS = fake_cli, td
+        subprocess.run = fake_run
+        try:
+            txt2img("a cat astronaut", steps=1, size=256, seed=7, model="boogu-turbo")
+        finally:
+            subprocess.run = real_run
+            generate.SD_CLI, generate.AMUSE_MODELS = old_cli, old_amuse
+    cmd = calls[0]
+    assert cmd[cmd.index("--diffusion-model") + 1].endswith("boogu_image_turbo_hotfix_bf16.safetensors"), cmd
+    assert cmd[cmd.index("--llm") + 1].endswith("Qwen3VL-8B-Instruct-Q8_0.gguf"), cmd
+    assert cmd[cmd.index("--vae") + 1].endswith("diffusion_pytorch_model.safetensors"), cmd
+    assert cmd[cmd.index("--sampling-method") + 1] == "euler", cmd
+
+
 def test_model_files_anima_turbo_v11():
     import os
     import tempfile
@@ -3675,6 +3827,10 @@ if __name__ == "__main__":
     test_txt2img_minimax_h3_image_argv()
     test_model_files_moss_sft()
     test_txt2img_moss_sft_argv()
+    test_model_files_ernie_turbo()
+    test_txt2img_ernie_turbo_argv()
+    test_model_files_boogu_turbo()
+    test_txt2img_boogu_turbo_argv()
     test_model_files_anima_turbo_v11()
     test_model_files_iris_turbo()
     test_txt2img_iris_turbo_argv()

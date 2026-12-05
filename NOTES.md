@@ -755,3 +755,83 @@
   (ถอยกลับ = `sdcli-1173\...`) + `TEXT2IMAGE_SDCLI_ROCM` →
   `sdcli-rocm-1187\bin\sd-cli.exe` (ถอยกลับ = `sdcli-rocm-1173\...`);
   อัปเดต `sdcli-help.txt` เป็นของตัวใหม่แล้ว
+
+## เช็กอัพเดตอัตโนมัติตอนเปิดเครื่อง + sd-cli 1195 (5 ธ.ค. 2026, เครื่อง 8060S)
+- ของใหม่: `check_updates.py` (stdlib ล้วน) ทำ 2 อย่างต่อรอบ — (1) `git pull
+  --ff-only` (ข้ามถ้ามีงานค้าง/คอมมิตโลคัล; ไฟล์ที่สคริปต์เจนเอง
+  `sdcli-help.txt`/`.gitignore` pull ทับได้เลย) (2) เทียบ release `master-N`
+  ล่าสุดของ leejet/stable-diffusion.cpp กับ `sdcli-*/` ถ้ามีใหม่กว่า → โหลด zip
+  (vulkan 31MB + rocm 295MB) → ตรวจ sha256 เทียบ digest ของ release → แตกไฟล์
+  (rocm ก๊อปรันไทม์ชุดเดิมแล้วทับตามสูตรเดิม) → รัน `--help` + เทียบแฟล็กที่โค้ด
+  GenJab ใช้ → smoke เจนจริง sd-turbo 256px 2 steps → ผ่านหมดค่อยสลับ env
+  (ของเก่าเก็บไว้ถอยกลับได้) — บันทึก `update.log` + toast เฉพาะตอนมีอะไร
+  เปลี่ยน/ล้มเหลว; `test_check_updates.py` 11 เคส (mock ไม่ใช้เน็ต)
+- บูต: Scheduled Task `GenJabUpdate` (AtLogOn + delay 2 นาที, `pythonw.exe
+  check_updates.py`, ลองสั่งรันแล้ว exit 0 + log ครบ) — ปิดด้วย
+  `Unregister-ScheduledTask -TaskName GenJabUpdate`; รันมือด้วย
+  `check_updates.py --check` (ดูอย่างเดียว) / `--git-only` / `--sdcli-only` /
+  `--skip-smoke` / `--no-switch`
+- รอบแรกอัปจริง 1187 → 1195 (f036d77, ออกคืน 4 ธ.ค.) ทั้ง 2 ช่อง: แฟล็ก
+  เพิ่ม/ตัด 0 ตัวทั้งคู่, smoke ผ่าน (vulkan 86,421 / rocm 85,219 bytes),
+  สลับ env แล้วทั้งคู่ (ถอยกลับ = ชี้ไป `sdcli-1187` / `sdcli-rocm-1187`),
+  อัปเดต `sdcli-help.txt` + `.gitignore` แล้ว; กับดักที่เจอ: `print` ลูกศร →
+  บน console cp874 ทำสคริปต์ตายกลางรอบ (แก้ด้วย fallback ascii +
+  ดัก exception รอบบูตไม่ให้ traceback หลุด)
+
+## ทำ 3D ในเครื่องฟรี + พรีวิวใน GenJab (5 ธ.ค. 2026, เครื่อง 8060S)
+- user อยากได้แบบ Meshy: ทำโมเดลแล้วโชว์ใน GenJab — สรุปสโคปที่ถามแล้ว:
+  จากรูปที่เจนอยู่ + ฟรีในเครื่อง (ไม่เสีย credits) + พรีวิวบนจอ GenJab
+  (GenJab เป็น Tk ฝังจอ 3D หมุนไม่ได้ เลยใช้ Blender เรนเดอร์ 4 มุมแทน)
+- เช็กแล้วเครื่องนี้ไม่มีตัวเจน 3D local (Meshy 0.6.17 ต่อ api.meshy.ai แบบ cloud;
+  Blender Steam 5.3 ตัวเปล่าไม่มี AI) — เลยลง stack ใหม่:
+  **TripoSR** (MIT ไม่ต้องมีบัญชี ชนะ SF3D ที่โมเดล gated + ต้องคอมไพล์ C++
+  บน Windows แบบ experimental) + torch 2.15 CPU บน py3.11
+- กับดักติดตั้ง (จดไว้ทำซ้ำเครื่องบ้าน — รวมใน `setup_local3d.py` แล้ว):
+  `torchmcubes` ไม่มี wheel ต้อง build (`--no-build-isolation` + ลง
+  scikit-build-core/cmake/ninja/pybind11 ก่อน ใช้ VS ที่ `C:\Program Files\
+  Microsoft Visual Studio\18` ผ่าน — wheel ที่บิลด์ได้ commit ไว้ที่
+  `local3d_wheels/` แล้ว เครื่องอื่นไม่ต้องมี VS); `rembg` ใหม่ (2.0.89)
+  ไม่มี backend ในตัว + default รุ่น bria 1GB โหลดจาก release-assets ช้า
+  จน timeout — ปัก `rembg==2.0.57` (default u2net 176MB) + `onnxruntime` แยก;
+  `trimesh==4.0.5` เรียก `ndarray.ptp()` ที่ numpy 2 ตัดทิ้ง — ขยับเป็น 4.4.1
+- Blender 5.3 headless: export STL คือ `bpy.ops.wm.stl_export` (อย่าใช้
+  `export_mesh.stl` — hasattr หลอกว่ามีแต่เรียกไม่ได้); ไม่มี 3MF /
+  3D Print Toolbox แถมมา (เลย export แค่ GLB+STL); `read_factory_settings
+  (use_empty=True)` แล้ว `scene.world` เป็น None ต้องสร้างเอง; EEVEE
+  เรนเดอร์ headless ได้ปกติ (256px cube + 512px 4 มุมผ่าน)
+- ของใหม่: `local3d_gen.py` (4 ขั้น gen/check/render/sheet คืน dict ไฟล์ +
+  report, error ไทย, mock ได้), `blender_3d/*.py` (คืน `GENJAB_JSON`),
+  `setup_local3d.py`, `test_local3d.py` 13 เคส (เริ่มจากแดงก่อน),
+  ปุ่ม 3D เลือก engine ได้ (settings ใหม่ `engine3d` local/meshy จำข้ามรอบ)
+- ผลจริง: รูปแมวเต็มตัว → mesh 43k verts ซ่อมรูรั่ว 350→0 จุดตันพร้อมพิมพ์
+  100 มม, E2E 58 วิ (เจน 46 + Blender 12); รูปซูมหน้าแน่นได้งานแบน
+  (ข้อจำกัด TripoSR — จดไว้ใน README แล้ว)
+- เทส: 7 gate เขียว (generate fast/app/cloud 24/comfy 45/dual 13/meshy 10/
+  local3d 13) + GUI smoke 15 วิรอด ไม่มี error.log
+- เครื่องบ้าน: รัน `python setup_local3d.py` (ใช้ wheel ที่ commit ไว้ ไม่ต้อง
+  มี VS) + ตั้ง `GENJAB_BLENDER` ถ้า Blender อยู่คนละ path
+- ตาม user (คุณภาพ local สู้ Meshy ไม่ได้): engine เริ่มของปุ่ม 3D สลับเป็น
+  meshy — งานจริงใช้ Meshy API, local ไว้ร่างแบบฟรี
+- ลอง ROCm ให้ local 3D ใช้ GPU (5 ธ.ค.): torch ROCm 10.2 gfx1151 มองเห็น
+  8060S (`cuda_available` True) TripoSR รันจบ — แต่ช้ากว่า CPU (1:51 เทียบ
+  0:46, รันโมเดล 33 วิเทียบ 10 วิ + MIOpen เตือนขาด tuning DB) —
+  สรุปใช้ CPU ต่อไป ไม่สลับ (ลบ env ทดสอบแล้ว)
+
+## ต่อ ernie-image-turbo + SDXL ใหม่เข้า GenJab (5 ธ.ค. 2026, เครื่อง 8060S)
+- ของใหม่ใน Amuse วันนี้: ernie-image-turbo-Q8_0 (8GB) + Ministral-3-3B TE,
+  MOSS-Image-SFT (ใช้ได้เลย เมนูมีอยู่แล้ว), NoobAI-XL-v1.1 + animagine-xl-4.0-opt (28 พ.ย.)
+- ernie เคยอ่านไม่ออก (sd-cli รุ่นเก่า) — ลองใหม่กับ 1195 ผ่าน: สูตรตาม template
+  Ernie_Image_Turbo_CPP (Ministral-3B + Flux2 VAE), 8 steps 1024px CFG 1.0 euler
+  ได้รูปคม, ใช้ได้ทุก engine (ลอง Amuse bundled ด้วย) — ต่อเข้าเมนูแล้ว
+  (model_files + MODEL_IDS/SIZES/DEFAULTS + EXTRA_ARGS pin euler + เทส files/argv)
+  + แก้โน้ตเก่าใน README ที่บอกว่าอ่านไม่ออก
+- NoobAI/animagine เช็ก header แล้วเป็น SDXL ไฟล์เดี่ยว (2514 tensors) —
+  ก๊อปเข้า models/sdxl/ ขึ้นเมนูเอง (ค่าเริ่ม 25 steps CFG 5)
+- boogu 19GB (user ให้ลบถ้าใช้ไม่ได้): ลองแล้วใช้ได้ — อ่านออก + TE Qwen3VL-8B
+  ถูก (4 steps 512px ได้แมวคม ~80 วิ; 1024px ~3 นาที ภาพสวย) สรุปเก็บไว้ ไม่ลบ —
+  ต่อเข้าเมนูแล้วตามคำสั่ง (model_files + MODEL_IDS/SIZES/DEFAULTS + pin euler + เทส)
+- SD 3.5 Large (local): ต่อไม่ได้ — รวม transformer 2 shards เป็นไฟล์เดี่ยวแล้ว
+  (สคริปต์ `merge_sd35_transformer.py` เก็บไว้ใช้ทีหลัง) แต่ sd-cli จับตระกูลไม่ได้
+  (อ่านซอร์สแล้ว detector รู้จักแค่คีย์ `joint_blocks` ของ SD3/Medium ส่วน Large
+  ใช้ `transformer_blocks` 38 บล็อก — ต้องรอ upstream เพิ่ม loader; ลบไฟล์รวม 15GB
+  ทิ้งแล้ว) — อยากใช้ SD3.5 ให้ใช้ `comfy-sd35-large` ฝั่งเซิร์ฟเวอร์แทน

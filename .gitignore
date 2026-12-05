@@ -18,5 +18,20 @@ installer/*.zip
 cloud_out/
 cloud_settings.json
 dual_settings.json
-sdcli-*/
-# (engine สำรองทุกเวอร์ชัน: sdcli-1088/1106/1158/1163/1171/1173, sdcli-rocm*, sdcli-new)
+sdcli-new/
+sdcli-1088/
+sdcli-1106/
+sdcli-1163/
+sdcli-1171/
+sdcli-1173/
+sdcli-1187/
+sdcli-rocm/
+sdcli-rocm-1141/
+sdcli-rocm-1173/
+sdcli-rocm-1187/
+sdcli-rocm-old/
+update.log
+sdcli-1195/
+sdcli-rocm-1195/
+local3d-env/
+local3d-src/

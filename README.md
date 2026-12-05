@@ -12,7 +12,7 @@ UI โทนดาร์ก: แผงควบคุมซ้าย (prompt / n
 + ปุ่ม "ลบรูปนี้" เหนือจอแสดงรูป (ถามยืนยันก่อน ส่งลงถังขยะ กู้คืนได้)
 + ปุ่ม "ส่งไป Flow" ข้างปุ่มลบ: ก๊อปรูปที่โชว์อยู่ไปโฟลเดอร์ `flow/` แล้วเปิด flow.google.com ให้ลากรูปเข้าไปทำวิดีโอต่อ
 + ปุ่ม "ส่งไป KinoLocal" ข้างปุ่ม Flow: ก๊อปรูปที่โชว์อยู่ไปโฟลเดอร์ `kinolocal/` แล้วเปิดเว็บ KinoLocal Studio ให้ลากรูปเข้าไปใส่ Motion Brush / 3D Parallax ต่อ
-+ ปุ่ม "ส่งไปทำ 3D" ข้างปุ่ม KinoLocal: ส่งรูปที่โชว์อยู่ไปขึ้นโมเดล 3D ด้วย Meshy API ผ่าน meshy-cli (เช็คราคาแบบ dry-run ก่อนถามยืนยัน แล้วทำในพื้นหลัง เสร็จเปิดไฟล์ .glb ในแอป Meshy ให้เอง) — ต้องมี meshy-cli (`npm install -g meshy-cli`) + ล็อกอิน (`meshy auth login`) มีค่าเครดิต (~30 ต่องาน)
++ ปุ่ม "ส่งไปทำ 3D" ข้างปุ่ม KinoLocal: ส่งรูปที่โชว์อยู่ไปขึ้นโมเดล 3D — เลือก engine ที่เมนูข้างปุ่มได้: **3D ในเครื่อง (ฟรี)** ทำด้วย TripoSR + Blender ในเครื่อง (ติดตั้งก่อนครั้งเดียว ดูหัวข้อ "ทำ 3D ในเครื่องฟรี" — เสร็จโชว์พรีวิว 4 มุมบนจอ GenJab เลย ได้ไฟล์ `.glb` + `.stl` สเกลพร้อมพิมพ์ 100 มม) หรือ **Meshy API** แบบเดิมผ่าน meshy-cli (เช็คราคาแบบ dry-run ก่อนถามยืนยัน แล้วทำในพื้นหลัง เสร็จเปิดไฟล์ .glb ในแอป Meshy ให้เอง — ต้องมี meshy-cli (`npm install -g meshy-cli`) + ล็อกอิน (`meshy auth login`) มีค่าเครดิต (~30 ต่องาน))
 + ทุกรูปที่เจนฝังค่าที่ใช้ไว้ในไฟล์ PNG (prompt / negative / โมเดล / ขนาด / steps / CFG / seed / LoRA / ค่าแปลงรูป) — กดรูปในแกลเลอรีแล้วกด **"ใช้ค่ารูปนี้"** ค่าทั้งหมดกลับมาที่แผงซ้าย กดเจนซ้ำได้เลย (ไม่ฝังที่เก็บรูปของเครื่อง; มีบรรทัด `parameters` แบบ A1111 ให้โปรแกรมอื่นอ่านด้วย — รูปที่เจนก่อนมีฟีเจอร์นี้ไม่มีค่าให้ดึง)
 + ปุ่ม **"ขยายรูป"**: ขยายรูปที่โชว์อยู่ด้วย ESRGAN (ผ่าน `sd-cli -M upscale`) เซฟเป็น `ชื่อเดิม_up.png` ไม่ทับของเดิม — ต้องมีโมเดลใน `models/upscale/` (ดูด้านล่าง)
 + **แก้เฉพาะจุด (inpaint)** ในโหมดแปลงรูป: กด "ระบาย..." แล้วระบายส่วนที่อยากเจนใหม่ (คลิกซ้าย = ระบาย, คลิกขวา = ลบ, ปรับขนาดแปรง / ล้าง / กลับด้านได้) กด "ใช้มาสก์นี้" แล้วกดแปลงรูป — ส่วนที่ไม่ได้ระบายคงเดิม (ความแรง ~0.8 จะเห็นการเปลี่ยนชัด) เปลี่ยนรูปต้นฉบับแล้วมาสก์ล้างให้เอง
@@ -34,6 +34,15 @@ UI โทนดาร์ก: แผงควบคุมซ้าย (prompt / n
 ("สลับไปคลาวด์" / "สลับไปเครื่องนี้") ไม่ต้องปิดเปิดใหม่เอง
 (`--local` / `--cloud` ข้ามหน้าเลือก, จำฝั่งล่าสุดไว้ใน `dual_settings.json`)
 
+## อัพเดตอัตโนมัติตอนเปิดเครื่อง
+
+Scheduled Task `GenJabUpdate` สั่งรัน `check_updates.py` ทุกครั้งที่ล็อกอิน
+(หน่วง 2 นาทีให้เน็ตพร้อม) — อัปโค้ด (`git pull`, ข้ามถ้ามีงานค้าง) +
+โหลดบิลด์ sd-cli `master-N` ใหม่ (ตรวจ sha256 + เทียบแฟล็ก + เจนทดสอบก่อนสลับ
+env ของเก่าเก็บไว้ถอยกลับได้) ดูผลที่ `update.log` (มีอะไรเปลี่ยนจะมีแจ้งเตือน
+Windows) — รันมือ: `python check_updates.py --check` (ดูอย่างเดียว),
+`--git-only`, `--sdcli-only`, `--skip-smoke`, `--no-switch`
+
 ## Backend ComfyUI (เอนจินที่สอง — เฟส 1: txt2img ตระกูล checkpoint)
 
 เจนผ่าน ComfyUI Server ที่รันบน ROCm แทน sd-cli — ได้ ecosystem ฝั่ง ComfyUI
@@ -48,6 +57,36 @@ python generate.py "a cat astronaut" --backend comfy --comfy-ckpt juggernaut-xl 
 - **สตาร์ทอัตโนมัติ**: server หลักไม่ติด GenJab สั่งรัน `cd ~/ComfyUI && ./start-comfy.sh`
   ใน WSL ให้เอง (detached รันค้างต่อแม้ปิด GenJab) — URL อื่นต้องเปิด server เอง
 - ไฟล์: `comfy_client.py` (คุย API ด้วย urllib ล้วน), `comfy_workflows/sdxl_t2i.json` (template), `test_comfy.py` (mock ไม่ต้องมี server)
+
+## ทำ 3D ในเครื่องฟรี (Local 3D) — รูป→โมเดล + พรีวิวในแอป
+
+ปุ่ม "ส่งไปทำ 3D" โหมด **3D ในเครื่อง (ฟรี)**: ส่งรูปที่โชว์อยู่ไปเจน mesh ด้วย
+**TripoSR** (MIT ฟรี ไม่ต้องมีบัญชี) แล้ว **Blender ทำงานเบื้องหลัง**
+(ไม่เปิดหน้าต่าง): ตรวจขนาด/รูรั่ว/ขอบไม่ตัน → ซ่อมเบื้องต้น (merge จุดซ้ำ +
+ลบเศษ + ตั้ง normal) → export `.glb` (สเกลเดิม) + `_print.stl` (สเกลพร้อมพิมพ์
+ด้านยาว 100 มม) → เรนเดอร์พรีวิว 4 มุมโชว์บนจอ GenJab — ไฟล์อยู่ใต้
+`out/local-3d/ชื่อรูป/` (จะเปิด `.glb` ต่อในแอปอื่นเองก็ได้)
+
+ติดตั้งครั้งเดียวต่อเครื่อง (ต้องใช้เน็ต ~3GB — เสร็จแล้วเจนออฟไลน์ได้):
+
+```
+python setup_local3d.py
+```
+
+ได้ `local3d-env/` (torch CPU + ไลบรารี) + `local3d-src/TripoSR/` +
+`models/3d/triposr/` (โมเดล 1.7GB) — ทั้งหมด local only ไม่ลง git;
+`torchmcubes` ใช้ wheel ที่บิลด์ไว้ให้ (`local3d_wheels/`) ไม่ต้องมี Visual Studio
+(ถ้า wheel ใช้ไม่ได้สคริปต์จะ build จากซอร์สเอง — ต้องมี VS C++)
+
+- Blender ใช้ตัว Steam (`E:\SteamLibrary\steamapps\common\Blender`) ก่อน,
+  ถ้าไม่มีใช้ `C:\Program Files\Blender Foundation\Blender 5.2`, เปลี่ยน path
+  ผ่าน env `GENJAB_BLENDER` — เครื่องบ้านที่ Blender อยู่คนละที่ตั้งตัวนี้
+- คุณภาพหยาบกว่า Meshy API (TripoSR โมเดลเล็ก) — รูปที่ได้งานดีสุดคือวัตถุเดี่ยว
+  เต็มตัวบนพื้นหลังเรียบ (รูปซูมหน้าแน่น ๆ ได้งานแบน); วัดจริงเครื่อง 8060S
+  เจน ~46 วิ + Blender ~12 วิ รวมไม่ถึงนาทีต่อรูป
+- ไฟล์: `local3d_gen.py` (ท่อเรียก TripoSR/Blender 4 ขั้น — ไม่แตะ Tk),
+  `blender_3d/check_fix_export.py` + `blender_3d/render_preview.py` (สคริปต์ bpy
+  คืน `GENJAB_JSON`), `setup_local3d.py`, `test_local3d.py` (mock 13 เคส)
 
 ## เจนจ๊าบคลาวด์ (GenJab Cloud) — เจนผ่าน API ออนไลน์
 
@@ -124,6 +163,8 @@ python app.py
 - `test_app.py` — เทส logic ฝั่งแอป (`python test_app.py`)
 - `convert_anima_base.py` — แปลงชื่อ tensor ของ Anima จาก Amuse (`net.*`) ให้ sd-cli อ่านได้ (รันครั้งเดียวต่อโมเดล: ไม่ใส่อะไร = anima-base, `anima-lavender` = Light Lavender)
 - `requirements.txt` — ไลบรารีที่ใช้ (pillow + customtkinter + send2trash)
+- `check_updates.py` — เช็กอัพเดตตอนเปิดเครื่อง (git pull + บิลด์ sd-cli ใหม่ + สลับ env) + `test_check_updates.py`
+- `local3d_gen.py` — ท่อทำ 3D ในเครื่องฟรี (TripoSR→Blender ตรวจ/export→เรนเดอร์พรีวิว) + `setup_local3d.py` (ติดตั้ง env ครั้งเดียว) + `blender_3d/` (สคริปต์ bpy 2 ตัว) + `test_local3d.py` (13 เคส mock)
 
 ## สิ่งที่ต้องมีในเครื่อง
 
@@ -184,11 +225,18 @@ python app.py
   และ `RealESRGAN_x4plus_anime_6B.pth` (~17MB, v0.2.2.4) สำหรับรูปการ์ตูน/อนิเมะ ~1.3 วิ/รูป (ขยาย 4 เท่า)
   — เปลี่ยน path ได้ผ่าน env `TEXT2IMAGE_UPSCALER` (ไฟล์ `.onnx` ในโฟลเดอร์ Upscale ของ Amuse ใช้กับ sd-cli ไม่ได้)
 
+- โมเดล **Ernie Image Turbo** (1024px เร็ว 8 steps CFG 1.0): ใช้ไฟล์ของ Amuse
+  (`diffusion_models\ernie-image-turbo-Q8_0.gguf` + `text_encoders\Ministral-3-3B-Instruct-2512-Q8_0.gguf`
+  + `vae\Flux2\...`) — ต้องเคยโหลดโมเดลนี้ในแอป Amuse มาก่อน
+- โมเดล **Boogu Image Turbo** (1024px ช้า ~3 นาที 4 steps CFG 1.0): ใช้ไฟล์ของ Amuse
+  (`diffusion_models\boogu_image_turbo_hotfix_bf16.safetensors` 19GB + `text_encoders\Qwen3VL-8B-Instruct-Q8_0.gguf`
+  + `vae\Flux1\...`) — ต้องเคยโหลดโมเดลนี้ในแอป Amuse มาก่อน
+
 ## หมายเหตุ
 
 - SD-Turbo ใช้ steps แค่ 1–8 (default 4) กับ CFG 1.0 — เพิ่ม steps ไม่ได้รูปดีขึ้นแบบ SD ปกติ
 - GUI เลือกขนาดรูปได้ (ตัวเลข = ด้านยาว, SD-Turbo สูงสุด 1024 / Anima Turbo สูงสุด 1344) + สัดส่วน 1:1 จัตุรัส / 3:4 แนวตั้ง / 9:16 แนวตั้งมือถือ / 16:9 แนวนอน (เช่น 512 + 3:4 = 384x512) + ช่อง negative prompt (ต้องดัน CFG > 1 ถึงมีผล เพราะ CFG 1.0 ปิด guidance)
-- ไฟล์ `lens_turbo` / `ernie-image-turbo` ในโฟลเดอร์ Amuse เป็นฟอร์แมตเฉพาะของ Amuse — `sd-cli.exe` ตัวที่ยืมมาอ่านไม่ออก (ลองแล้ว) เลยยังต่อเข้าโปรเจกต์ไม่ได้ ต้องเจนสองตัวนั้นในแอป Amuse โดยตรง
+- ไฟล์ `lens_turbo` ในโฟลเดอร์ Amuse เป็นฟอร์แมตเฉพาะของ Amuse — `sd-cli.exe` อ่านไม่ออก (ลองแล้ว) ต้องเจนในแอป Amuse โดยตรง (ส่วน `ernie-image-turbo` อ่านออกแล้วตั้งแต่ sd-cli 1195 — ต่อเข้าเมนู GenJab แล้ว)
 - LoRA: เลือกใน GUI ได้ (รายชื่อจากโฟลเดอร์ Amuse `LoraAdapter` + `loras/`) หรือ CLI `--lora anima-turbo-lora-v0.2 --lora-strength 0.8` — **LoRA ต้องตรงสถาปัตยกรรมโมเดล** (เช่น `anima-*` ใช้กับ Anima เท่านั้น) — โปรแกรมดูตระกูลจากข้างในไฟล์ LoRA: เปลี่ยนโมเดลแล้ว LoRA ไม่ตรงรุ่นถูกเอาออกให้ และกดเจนด้วย LoRA ผิดรุ่นจะขึ้นเตือน
 - แถบ "การใช้งานเครื่อง" ใต้ปุ่มเจนรูปแสดง CPU / GPU / RAM อัปเดตทุก 2 วินาที (GPU รวม VRAM ที่ใช้อยู่ — อ่านผ่าน Windows Performance Counter ไม่ต้องลงอะไรเพิ่ม ถ้าอ่านไม่ได้ขึ้น — แผงซ้ายเลื่อนดูได้ถ้าจอเล็ก)
 - พิมพ์ prompt ภาษาอังกฤษจะได้รูปตรงกว่า
