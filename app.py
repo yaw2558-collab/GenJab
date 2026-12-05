@@ -2,8 +2,10 @@
 import os
 import tempfile
 import threading
+import time
 import webbrowser
 import tkinter as tk
+from datetime import datetime
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
@@ -21,13 +23,13 @@ from appcore import (ACCENT, ACCENT_HOVER, BODY_FONT, DEFAULT_PROMPT, EXTEND_DUR
                      load_settings, next_path, next_paths, next_vid_path,
                      next_vid_paths, normalize_settings, params_to_settings,
                      read_params, save_out_dir, save_png, save_settings, unique_path)
-from generate import (DEFAULT_ENGINE, I2V_MODELS, IP_ADAPTER_MODELS, NO_STYLE, RATIOS, face_engine, supports_ip_adapter,
+from generate import (DEFAULT_ENGINE, GPU_MODES, I2V_MODELS, IP_ADAPTER_MODELS, NO_STYLE, RATIOS, face_engine, supports_ip_adapter,
                       CONTROL_TYPES, CONTROLNET_HINT, list_controlnets, supports_controlnet,
                       RESTYLE_FPS_CHOICES, STYLE_PRESETS, VIDEO_MODELS, GenerationCancelled,
                       apply_style, available_engines, comfy_i2v, comfy_img2img, comfy_txt2img, fit_video_size, img2img, img2vid, img2vid_extend,
                       restyle_video,
                       UPSCALE_HINT, list_loras, list_upscalers, lora_compatible, resolve_size, txt2img,
-                      txt2img_batch, txt2vid, upscale)
+                      txt2img_batch, txt2vid, upscale, apply_gpu_mode, gpu_id, gpu_label)
 from mask_editor import MaskEditor, mask_coverage
 from sysmon import SysMon
 import comfy_client
@@ -191,6 +193,13 @@ class App(ctk.CTk):
                                         font=BODY_FONT, width=268)
         self.engine.set(engine_label(DEFAULT_ENGINE))
         self.engine.pack(padx=16, pady=(0, 8))
+        ctk.CTkLabel(side, text="การ์ดจอ (มีผลครั้งเจนถัดไป)", font=HEAD_FONT).pack(anchor="w", padx=16)
+        self._gpu_labels = [gpu_label(m) for m in GPU_MODES]
+        self.gpu = ctk.CTkOptionMenu(side, values=self._gpu_labels,
+                                     font=BODY_FONT, width=268,
+                                     command=self.on_gpu_change)
+        self.gpu.set(gpu_label("auto"))
+        self.gpu.pack(padx=16, pady=(0, 8))
         self.keep_model = ctk.CTkCheckBox(
             side, text="โหลดโมเดลค้างไว้ (รูปถัดไปเร็วขึ้น · ไม่มีภาพระหว่างเจน)", font=BODY_FONT)
         self.keep_model.select()
@@ -296,7 +305,12 @@ class App(ctk.CTk):
         self.progress.stop()
         self.status = ctk.CTkLabel(side, text="พร้อม — เลือกโมเดลแล้วกดเจนรูป", font=BODY_FONT,
                                    wraplength=268, justify="left")
-        self.status.pack(anchor="w", padx=16, pady=(0, 10))
+        self.status.pack(anchor="w", padx=16, pady=(0, 6))
+
+        ctk.CTkLabel(side, text="Log", font=HEAD_FONT).pack(anchor="w", padx=16)
+        self.log_box = ctk.CTkTextbox(side, height=110, font=("Consolas", 11))
+        self.log_box.pack(fill="x", padx=16, pady=(0, 10))
+        self.log_box.configure(state="disabled")
 
         ctk.CTkLabel(side, text="การใช้งานเครื่อง", font=HEAD_FONT).pack(anchor="w", padx=16)
         self.mon = SysMon()
@@ -390,6 +404,7 @@ class App(ctk.CTk):
             "engine": engine_id(self.engine.get()),
             "keep_model": bool(self.keep_model.get()),
             "translate_local": bool(self.translate_local.get()),
+            "gpu": gpu_id(self.gpu.get()),
         }
 
     def save_current_settings(self):
@@ -434,6 +449,9 @@ class App(ctk.CTk):
         self.extend_secs.set(s["extend_secs"] if s["extend_secs"] in EXTEND_DURATIONS else "1")
         eng = engine_label(s["engine"])
         self.engine.set(eng if eng in self._engine_labels else engine_label(DEFAULT_ENGINE))
+        glabel = gpu_label(s.get("gpu", "auto"))
+        self.gpu.set(glabel if glabel in self._gpu_labels else gpu_label("auto"))
+        apply_gpu_mode(s.get("gpu", "auto") if s.get("gpu", "auto") in GPU_MODES else "auto")
         if s.get("keep_model", True):
             self.keep_model.select()
         else:
@@ -531,6 +549,14 @@ class App(ctk.CTk):
 
     def on_mode_change(self, choice):
         self._apply_mode()
+
+    def on_gpu_change(self, choice):
+        """เปลี่ยนโหมดการ์ดจอ — มีผลครั้งเจนถัดไป พร้อมจำไว้."""
+        apply_gpu_mode(gpu_id(choice))
+        try:
+            self.save_current_settings()
+        except OSError:
+            pass
 
     def _apply_mode(self):
         """โชว์/ซ่อนแผงแปลงรูป + เปลี่ยนชื่อปุ่มตามโหมด — ปุ่มโหมดกับ restore ใช้ร่วมกัน."""
@@ -672,7 +698,7 @@ class App(ctk.CTk):
                 messagebox.showwarning("เตือน", "คงหน้าเดิมใช้ได้กับโมเดล SDXL เท่านั้น — เปลี่ยนเป็น SDXL-Turbo/Base หรือเอาติ๊กออก")
                 return
             if keep_face and not model.startswith("comfy-"):
-                # Amuse 4.0 ถอด --ip-adapter ออก → สลับไป engine ที่ยังมี (เช่น 1106) ให้เอง
+                # Amuse 4.0 ถอด --ip-adapter ออก → สลับไป engine สำรองตัวใหม่สุดที่ยังมีให้เอง
                 try:
                     face_eng, _ = face_engine(engine, model)
                 except (FileNotFoundError, RuntimeError) as e:
@@ -719,6 +745,7 @@ class App(ctk.CTk):
             self.btn.configure(state="disabled")
             self.status.configure(text="กำลังเจนวิดีโอ..." if count <= 1 else f"กำลังเจน {count} คลิป...")
             self.progress.start()
+            self._gen_start(f"เจนวิดีโอ {self.model.get()} {w}x{h} {frames}เฟรม x{count} [{self.engine.get()}]")
             threading.Thread(target=self.work_video,
                              args=(prompt, steps, seed, w, h, frames, fps, cfg, negative, model, count,
                                              self.cancel_event),
@@ -739,6 +766,7 @@ class App(ctk.CTk):
                     meta["inpaint"] = True
                 self.status.configure(text="กำลังแปลงรูปผ่าน ComfyUI..." if count <= 1 else f"กำลังแปลง {count} รูปผ่าน ComfyUI...")
                 self.progress.start()
+                self._gen_start(f"แปลงรูปผ่าน ComfyUI {self.model.get()} x{count}")
                 threading.Thread(target=self.work_comfy_img2img,
                                  args=(init_path, styled_prompt, strength, steps, seed, size,
                                        cfg, styled_negative, model, count,
@@ -747,6 +775,7 @@ class App(ctk.CTk):
                 return
             self.status.configure(text="กำลังเจนผ่าน ComfyUI..." if count <= 1 else f"กำลังเจน {count} รูปผ่าน ComfyUI...")
             self.progress.start()
+            self._gen_start(f"เจนรูปผ่าน ComfyUI {self.model.get()} x{count}")
             threading.Thread(target=self.work_comfy,
                              args=(prompt, steps, seed, size, cfg, negative, model, count, ratio,
                                    lora, lora_strength, self.cancel_event),
@@ -766,6 +795,7 @@ class App(ctk.CTk):
             self.status.configure(text=(f"กำลัง{verb}รูป..." if count <= 1 else f"กำลัง{verb} {count} รูป...")
                                   + face_note)
             self.progress.start()
+            self._gen_start(f"{verb}รูป {self.model.get()} x{count} [{engine_label(engine)}]{face_note}")
             threading.Thread(target=self.work_img2img,
                              args=(init_path, styled_prompt, steps, seed, size, strength, cfg,
                                    styled_negative, model, count, lora, lora_strength,
@@ -776,6 +806,8 @@ class App(ctk.CTk):
             return
         self.status.configure(text="กำลังเจน..." if count <= 1 else f"กำลังเจน {count} รูป...")
         self.progress.start()
+        self._gen_start(f"เจนรูป {self.model.get()} {size}px {ratio} steps={steps} x{count} "
+                        f"[{engine_label(engine)}]" + (" +ControlNet" if control else ""))
         if control:
             meta["controlnet"] = f"{control['type']} {control['strength']:g}"
         threading.Thread(target=self.work, args=(prompt, steps, seed, size, cfg, negative, model, count, ratio,
@@ -789,7 +821,7 @@ class App(ctk.CTk):
             return
         model = MODEL_IDS.get(self.model.get(), "sd-turbo")
         if model not in I2V_MODELS:
-            messagebox.showwarning("เตือน", "ทำภาพขยับได้เฉพาะโมเดลวิดีโอ (Wan2.2 5B / Wan2.2 14B ComfyUI) — เปลี่ยนโมเดลก่อน")
+            messagebox.showwarning("เตือน", "ทำภาพขยับได้เฉพาะโมเดล I2V (Wan2.2 5B / Wan2.1 14B / Wan2.2 14B / Wan2.2 14B ComfyUI) — เปลี่ยนโมเดลก่อน")
             return
         init_path = self.init_img_path.strip()
         if not init_path or not os.path.isfile(init_path):
@@ -829,6 +861,7 @@ class App(ctk.CTk):
         else:
             self.status.configure(text="กำลังทำภาพขยับ...")
         self.progress.start()
+        self._gen_start(f"ทำภาพขยับ {self.model.get()} {size}px {frames}เฟรม ยาว~{target_secs}วิ [{self.engine.get()}]")
         threading.Thread(target=self.work_animate,
                          args=(init_path, styled_prompt, steps, seed, size, frames, fps,
                                cfg, styled_negative, model, target_secs, self.cancel_event),
@@ -921,6 +954,7 @@ class App(ctk.CTk):
         self.restyle_btn.configure(state="disabled")
         self.status.configure(text="กำลังแตกเฟรมวิดีโอ...")
         self.progress.start()
+        self._gen_start(f"restyle วิดีโอ {self.model.get()} [{os.path.basename(src)}]")
         threading.Thread(target=self.work_restyle,
                          args=(src, styled_prompt, steps, seed, size, fps, strength,
                                cfg, styled_negative, model, self.cancel_event),
@@ -961,6 +995,7 @@ class App(ctk.CTk):
         self.canvas.configure(image=None, text=f"วิดีโอ restyle เสร็จแล้ว\n{name}\nเปิดด้วย player ดูได้เลย")
         self.img_name.configure(text=name)
         self.status.configure(text=f"เสร็จ! {name} {nframes} เฟรม (seed {used_seed})")
+        self.log(f"เสร็จ! restyle {name} {nframes} เฟรม (seed {used_seed}){self._gen_elapsed()}")
         self.seed.delete(0, tk.END)
         self._gen_done()
         self.progress.stop()
@@ -1034,6 +1069,7 @@ class App(ctk.CTk):
         self.cancel_btn.configure(state="normal")
         self.status.configure(text=f"กำลังเจนเพลงให้ {os.path.basename(video)}... (ยกเลิกได้หลังเพลงเสร็จ)")
         self.progress.start()
+        self._gen_start(f"เจนเพลงให้ {os.path.basename(video)}")
         threading.Thread(target=self.work_music, args=(video, desc, self.cancel_event),
                          daemon=True).start()
 
@@ -1055,6 +1091,7 @@ class App(ctk.CTk):
         self.canvas.configure(image=None, text=f"ใส่เพลงแล้ว\n{name}\nเปิดด้วย player ฟังได้เลย")
         self.img_name.configure(text=name)
         self.status.configure(text=f"เสร็จ! {name} ({secs:.1f} วิ) เพลง: {prompt[:70]}")
+        self.log(f"ใส่เพลงเสร็จ! {name}{self._gen_elapsed()}")
         self._gen_done()
         self.progress.stop()
 
@@ -1081,6 +1118,40 @@ class App(ctk.CTk):
         self.canvas.configure(image=self.preview_img, text="")
         self.img_name.configure(text="กำลังเจน... (ภาพตัวอย่างระหว่างทาง)")
 
+    def log(self, msg):
+        """เพิ่มบรรทัด log มีเวลากำกับ — เรียกจากเธรดไหนก็ได้ (fire-and-forget)."""
+        try:
+            self.after(0, self._append_log, f"[{datetime.now():%H:%M:%S}] {msg}")
+        except Exception:  # noqa: BLE001 — ปิดแอปแล้ว/วิดเจ็ตยังไม่พร้อม (รวม stub ในเทส)
+            pass
+
+    def _append_log(self, line):
+        box = getattr(self, "log_box", None)
+        if box is None:
+            return
+        box.configure(state="normal")
+        box.insert("end", line + "\n")
+        try:
+            total = int(box.index("end-1c").split(".")[0])
+            if total > 300:  # ตัดเก่าทิ้ง เหลือ 300 บรรทัดท้าย
+                box.delete("1.0", f"{total - 300}.0")
+        except Exception:  # noqa: BLE001 — stub ในเทสไม่มี index
+            pass
+        try:
+            box.see("end")
+        except Exception:  # noqa: BLE001
+            pass
+        box.configure(state="disabled")
+
+    def _gen_start(self, msg):
+        """จำเวลาเริ่ม + ลง log — เรียกตอนเริ่มงานแต่ละชนิด (เธรด Tk)."""
+        self._gen_t0 = time.time()
+        self.log(f"เริ่ม{msg}")
+
+    def _gen_elapsed(self):
+        t0 = getattr(self, "_gen_t0", None)
+        return f" ({time.time() - t0:.1f} วิ)" if t0 else ""
+
     def _gen_done(self):
         """Restore buttons after finish/fail/cancel - gen back on, cancel off."""
         self.btn.configure(state="normal")
@@ -1099,6 +1170,7 @@ class App(ctk.CTk):
     def show_cancelled(self):
         """Job was cancelled - show status instead of error popup."""
         self.status.configure(text="ยกเลิกแล้ว")
+        self.log(f"ยกเลิกแล้ว{self._gen_elapsed()}")
         self._gen_done()
 
 
@@ -1139,8 +1211,10 @@ class App(ctk.CTk):
         if len(saved) > 1:
             self.status.configure(
                 text=f"เสร็จ! {len(saved)} คลิป {width}x{height} {frames}f (seed {saved[0][1]}–{saved[-1][1]})")
+            self.log(f"เสร็จ! {len(saved)} คลิป {width}x{height} {frames}f{self._gen_elapsed()}")
         else:
             self.status.configure(text=f"เสร็จ! {name} {width}x{height} {frames}f (seed {used_seed})" + (f" {extra}" if extra else ""))
+            self.log(f"เสร็จ! {name} (seed {used_seed}){self._gen_elapsed()}")
         # ล้างช่อง seed ทุกครั้งหลังเจน — กดครั้งต่อไปสุ่มใหม่เสมอ (ดู seed ที่ใช้ใน status เอา)
         self.seed.delete(0, tk.END)
         self._gen_done()
@@ -1264,6 +1338,7 @@ class App(ctk.CTk):
         self.current_path = path
         self.display(img, os.path.basename(path))
         self.status.configure(text=f"เสร็จ! {os.path.basename(path)} {img.size[0]}x{img.size[1]} (seed {used_seed})")
+        self.log(f"เสร็จ! {os.path.basename(path)} (seed {used_seed}){self._gen_elapsed()}")
         # ล้างช่อง seed ทุกครั้งหลังเจน — กดครั้งต่อไปสุ่มใหม่เสมอ (ดู seed ที่ใช้ใน status เอา)
         self.seed.delete(0, tk.END)
         self._gen_done()
@@ -1276,6 +1351,7 @@ class App(ctk.CTk):
         self.display(img, os.path.basename(path))
         last_seed = saved[-1][2]
         self.status.configure(text=f"เสร็จ! {len(saved)} รูป {img.size[0]}x{img.size[1]} (seed {used_seed}–{last_seed})")
+        self.log(f"เสร็จ! {len(saved)} รูป (seed {used_seed}–{last_seed}){self._gen_elapsed()}")
         # ล้างช่อง seed ทุกครั้งหลังเจน — กดครั้งต่อไปสุ่มใหม่เสมอ (ดู seed ที่ใช้ใน status เอา)
         self.seed.delete(0, tk.END)
         self._gen_done()
@@ -1284,6 +1360,7 @@ class App(ctk.CTk):
 
     def show_error(self, msg):
         self.status.configure(text="เกิดข้อผิดพลาด")
+        self.log(f"พัง: {str(msg)[:150]}")
         self._gen_done()
         self.progress.stop()
         messagebox.showerror("ผิดพลาด", msg[:500])
@@ -1456,6 +1533,7 @@ class App(ctk.CTk):
         self.upscale_btn.configure(state="disabled")
         self.status.configure(text=f"กำลังขยาย {os.path.basename(self.current_path)} ด้วย {name}...")
         self.progress.start()
+        self._gen_start(f"ขยายรูป {os.path.basename(self.current_path)} ด้วย {name} [{engine_label(engine)}]")
         threading.Thread(target=self.work_upscale, args=(self.current_path, self.cancel_event, name),
                          kwargs={"engine": engine},
                          daemon=True).start()
@@ -1479,6 +1557,7 @@ class App(ctk.CTk):
         self.current_path = path
         self.display(img, os.path.basename(path))
         self.status.configure(text=f"ขยายเสร็จ! {os.path.basename(path)} {img.size[0]}x{img.size[1]}")
+        self.log(f"ขยายเสร็จ! {os.path.basename(path)}{self._gen_elapsed()}")
         self._gen_done()
         self.refresh_gallery()
 

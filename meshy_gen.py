@@ -4,10 +4,12 @@
 บอกไฟล์ .glb ที่โหลดมาแล้ว — GUI เรียก estimate ก่อนถามยืนยัน แล้วค่อยเรียก make_3d
 ในเธรดแยก (งานหนึ่งใช้เวลาหลายนาที).
 """
+import argparse
 import json
 import os
 import shutil
 import subprocess
+import sys
 
 MESHY_EXPORT_SUBDIR = "meshy-3d"
 MAKE_TIMEOUT = 1800  # เจน 3D งานเดียวหลายนาที — กันรันค้างไม่จบ
@@ -132,3 +134,36 @@ def make_3d(image, out_dir, max_credits=DEFAULT_MAX_CREDITS):
         if f.get("key") == "model.glb" and f.get("status") == "written":
             return f.get("path", "")
     raise MeshyError("meshy เสร็จแต่ไม่พบไฟล์ .glb ในผลลัพธ์")
+
+
+def main(argv=None):
+    """CLI บางๆ ห่อ library — GUI เดิมเรียก estimate_credits/make_3d เหมือนเดิม.
+
+    estimate: ดูราคาก่อน (dry-run ไม่เสียเงิน) — python meshy_gen.py estimate pic.png
+    make: เจนจริง — python meshy_gen.py make pic.png -o out [--max-credits 50]
+    """
+    ap = argparse.ArgumentParser(description="ขึ้นโมเดล 3D จากรูปด้วย meshy-cli")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p_est = sub.add_parser("estimate", help="ดูเครดิตที่ต้องใช้ (dry-run ไม่เสียเงิน)")
+    p_est.add_argument("image", help="รูปต้นฉบับ")
+    p_make = sub.add_parser("make", help="เจนโมเดล 3D จริงคืน path ไฟล์ .glb")
+    p_make.add_argument("image", help="รูปต้นฉบับ")
+    p_make.add_argument("-o", "--out-dir", default=None,
+                        help="โฟลเดอร์ปลายทาง (ค่าเริ่ม out/meshy-3d/<ชื่อรูป>)")
+    p_make.add_argument("--max-credits", type=int, default=DEFAULT_MAX_CREDITS,
+                        help="เพดานเครดิต กันบิลพุ่ง (ค่าเริ่ม %d)" % DEFAULT_MAX_CREDITS)
+    args = ap.parse_args(argv)
+    try:
+        if args.cmd == "estimate":
+            print(estimate_credits(args.image))
+        else:
+            out_dir = args.out_dir or export_dir("out", args.image)
+            print(make_3d(args.image, out_dir, max_credits=args.max_credits))
+        return 0
+    except (MeshyError, FileNotFoundError) as e:
+        print("ผิดพลาด: %s" % e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

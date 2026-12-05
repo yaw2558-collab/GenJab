@@ -2,3 +2,5 @@ pillow
 customtkinter
 send2trash
 pyinstaller
+onnxruntime
+mcp

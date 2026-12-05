@@ -8,24 +8,45 @@
 → request(text + options) → run → PCM float. ปล่อยโมเดลทิ้งหลังเจนทุกครั้ง (คืน VRAM ให้โมเดลรูป).
 WAV เขียนเป็น float32 ตรง ๆ ไม่ต้องใช้ numpy — ffmpeg อ่านได้.
 """
+import argparse
 import ctypes
 import glob
 import os
 import re
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 
 AUDIOCPP_ENV = "GENJAB_AUDIOCPP_DIR"
 AUDIO_MODEL_ENV = "GENJAB_AUDIO_MODEL"
+SFX_MODEL_ENV = "GENJAB_SFX_MODEL"
+TTS_MODEL_ENV = "GENJAB_TTS_MODEL"
 AMUSE_AUDIOCPP = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Amuse", "RuntimeAudioCpp", "vulkan")
 MUSIC_MODEL_GLOB = "stable-audio-3-small-music*.gguf"
 MUSIC_HINT = ("ต้องมีโมเดลเพลง stable-audio-3-small-music-q8_0.gguf "
               "(huggingface.co/audio-cpp/audio.cpp-gguf โฟลเดอร์ Stable-Audio-3-Small-Music-GGUF) "
               "ใน models/audio/ ข้างโปรแกรม")
+# SFX (template Amuse 4.0: AudioCpp_StableAudio3_SFX) + พากย์เสียง
+# (templates: AudioCpp_ChatterboxTurbo, AudioCpp_Qwen3TTS, AudioCpp_MagpieTTS)
+SFX_MODEL_GLOBS = ("stable-audio-3-small-sfx*.gguf", "stable-audio-3-sfx*.gguf",
+                     "stable-audio-sfx*.gguf", "*sfx*.gguf")
+SFX_HINT = ("ต้องมีโมเดล SFX stable-audio-3-small-sfx-q8_0.gguf "
+            "(huggingface.co/audio-cpp/audio.cpp-gguf โฟลเดอร์ Stable-Audio-3-Small-SFX-GGUF, "
+            "template AudioCpp_StableAudio3_SFX ของ Amuse 4.0) ใน models/audio/ ข้างโปรแกรม "
+            "หรือตั้ง path เองผ่าน env GENJAB_SFX_MODEL")
+TTS_MODEL_GLOBS = ("chatterbox-turbo*.gguf", "chatterbox*.gguf",
+                     "qwen3-tts*.gguf", "qwen3tts*.gguf",
+                     "magpie*.gguf", "*tts*.gguf")
+TTS_HINT = ("ต้องมีโมเดลพากย์เสียง (เช่น chatterbox-turbo-q8_0.gguf โฟลเดอร์ Chatterbox-Turbo-GGUF "
+            "หรือ qwen3-tts-12hz-0.6b-base-q8_0.gguf โฟลเดอร์ Qwen3-TTS-12Hz-0.6B-Base-GGUF "
+            "ใน huggingface.co/audio-cpp/audio.cpp-gguf) ใน models/audio/ ข้างโปรแกรม "
+            "หรือตั้ง path เองผ่าน env GENJAB_TTS_MODEL")
 RUNTIME_HINT = "ต้องมี audio.cpp ของ Amuse 4.0 (%LOCALAPPDATA%\\Amuse\\RuntimeAudioCpp\\vulkan)"
 MAX_SECS = 120  # Stable Audio 3 Small Music ยาวสุดตามค่าตั้งต้นของ Amuse
+MAX_SFX_SECS = 30  # SFX สั้น — ยาวกว่านี้ใช้เพลงแทน
+MAX_TTS_SECS = 120
 FADE_SECS = 1.5
 
 SCOPE_REQUEST, SCOPE_SESSION, SCOPE_LOAD = 0, 1, 2
@@ -38,6 +59,7 @@ OPTION_ALIASES = {
     "seed": ("seed",),
     "cfg": ("cfg_scale", "guidance_scale", "cfg", "guidance"),
     "negative": ("negative_prompt", "negative"),
+    "voice": ("voice", "speaker", "voice_id", "ref_voice", "voice_prompt"),
 }
 
 
@@ -51,24 +73,48 @@ def audiocpp_dir():
     return d if os.path.isfile(os.path.join(d, "audiocpp.dll")) else ""
 
 
-def music_model():
-    """path โมเดลเพลง — ไม่มีคืนสตริงว่าง."""
-    env = os.environ.get(AUDIO_MODEL_ENV, "")
+def _find_audio_model(env_name, globs):
+    """path โมเดลเสียงตาม env ก่อน แล้ว models/audio/ + โฟลเดอร์ audio ของ Amuse — ไม่มีคืนสตริงว่าง."""
+    env = os.environ.get(env_name, "")
     if env:
         return env if os.path.isfile(env) else ""
     import generate
+    # Amuse เก็บโมเดลเสียง .gguf ปนใน diffusion_models (เช่น stable-audio-3-small-sfx)
     cands = [os.path.join(generate.app_dir(), "models", "audio"),
              os.path.join(generate.AMUSE_MODELS, "audio"),
-             os.path.join(generate.AMUSE_MODELS, "Audio")]
+             os.path.join(generate.AMUSE_MODELS, "Audio"),
+             os.path.join(generate.AMUSE_MODELS, "diffusion_models")]
+    if isinstance(globs, str):
+        globs = (globs,)
     for d in cands:
-        hits = sorted(glob.glob(os.path.join(d, "**", MUSIC_MODEL_GLOB), recursive=True))
-        if hits:
-            return hits[0]
+        for g in globs:
+            hits = sorted(glob.glob(os.path.join(d, "**", g), recursive=True))
+            if hits:
+                return hits[0]
     return ""
 
 
-def available():
-    return bool(audiocpp_dir() and music_model())
+def music_model():
+    """path โมเดลเพลง — ไม่มีคืนสตริงว่าง."""
+    return _find_audio_model(AUDIO_MODEL_ENV, MUSIC_MODEL_GLOB)
+
+
+def sfx_model():
+    """path โมเดล SFX — ไม่มีคืนสตริงว่าง."""
+    return _find_audio_model(SFX_MODEL_ENV, SFX_MODEL_GLOBS)
+
+
+def tts_model():
+    """path โมเดลพากย์เสียง — ไม่มีคืนสตริงว่าง."""
+    return _find_audio_model(TTS_MODEL_ENV, TTS_MODEL_GLOBS)
+
+
+def available(kind="music"):
+    """มีเสียงชนิดนี้ได้ไหม (มีทั้งตัวรันและโมเดล) — kind = music/sfx/tts."""
+    finder = {"music": music_model, "sfx": sfx_model, "tts": tts_model}.get(kind)
+    if finder is None:
+        raise ValueError(f"ชนิดเสียงไม่รู้จัก: {kind} (มี: music, sfx, tts)")
+    return bool(audiocpp_dir() and finder())
 
 
 # ---------------------------------------------------------------- ctypes
@@ -164,20 +210,34 @@ def pick_options(declared, wanted):
     return out
 
 
-def generate_music(prompt, seconds, out_wav, seed=None, steps=None, cfg=None, negative="",
-                   model_path=None, backend="vulkan", cancel_event=None):
-    """เจนเพลงจากคำบรรยาย ยาว seconds วิ เขียน WAV (float32) คืน (out_wav, sample_rate, channels).
+def _run_gen(kind, prompt, secs, out_wav, seed=None, steps=None, cfg=None,
+             negative="", voice=None, model_path=None, backend="vulkan",
+             cancel_event=None):
+    """รัน audio.cpp session gen/offline หนึ่งงาน — kind = music/sfx/tts.
 
-    เรียก DLL ตรง ๆ (ctypes ปล่อย GIL ระหว่างรัน) — ยกเลิกกลางคันไม่ได้ เช็คก่อน/หลังเท่านั้น."""
+    secs = None ได้เฉพาะ tts (ยาวตามข้อความ) — คืน (out_wav, sample_rate, channels)."""
+    if kind == "music":
+        finder, hint, label = music_model, MUSIC_HINT, "เพลง"
+    elif kind == "sfx":
+        finder, hint, label = sfx_model, SFX_HINT, "SFX"
+    elif kind == "tts":
+        finder, hint, label = tts_model, TTS_HINT, "เสียงพากย์"
+    else:
+        raise ValueError(f"ชนิดเสียงไม่รู้จัก: {kind} (มี: music, sfx, tts)")
     prompt = (prompt or "").strip()
     if not prompt:
-        raise ValueError("พิมพ์คำบรรยายเพลงก่อน (ภาษาอังกฤษ เช่น 'upbeat thai folk music, ranat')")
-    secs = float(seconds)
-    if not 0 < secs <= MAX_SECS:
-        raise ValueError(f"ความยาวเพลงต้องอยู่ระหว่าง 0..{MAX_SECS} วินาที (ได้ {seconds})")
-    path = model_path or music_model()
+        raise ValueError(f"พิมพ์คำบรรยาย{label}ก่อน (ภาษาอังกฤษ)")
+    if secs is None:
+        if kind != "tts":
+            raise ValueError(f"{label} ต้องระบุความยาววินาที")
+    else:
+        limit = {"music": MAX_SECS, "sfx": MAX_SFX_SECS, "tts": MAX_TTS_SECS}[kind]
+        secs = float(secs)
+        if not 0 < secs <= limit:
+            raise ValueError(f"ความยาว{label}ต้องอยู่ระหว่าง 0..{limit} วินาที (ได้ {secs})")
+    path = model_path or finder()
     if not path:
-        raise FileNotFoundError(MUSIC_HINT)
+        raise FileNotFoundError(hint)
     if cancel_event is not None and cancel_event.is_set():
         from generate import GenerationCancelled
         raise GenerationCancelled()
@@ -190,18 +250,19 @@ def generate_music(prompt, seconds, out_wav, seed=None, steps=None, cfg=None, ne
                "โหลดโมเดล")
         if not L.audiocpp_model_supports(model, b"gen", b"offline"):
             fam = (L.audiocpp_model_family(model) or b"?").decode()
-            raise AudioError(f"โมเดล {fam} เจนเพลง (gen) ไม่ได้")
+            raise AudioError(f"โมเดล {fam} เจน{label} (gen) ไม่ได้")
         be = _Backend(backend.encode(), 0, max(1, min(8, os.cpu_count() or 4)))  # threads ต้อง > 0
         _check(L, L.audiocpp_session_create(model, b"gen", b"offline", ctypes.byref(be), None,
                                             ctypes.byref(sess)), "สร้าง session")
         req = ctypes.c_void_p(L.audiocpp_request_create())
         _check(L, L.audiocpp_request_set_text(req, prompt.encode("utf-8"), None), "ใส่คำบรรยาย")
         declared = model_options(L, model)
-        opts = pick_options(declared, {"duration": f"{secs:g}", "steps": steps, "seed": seed,
-                                       "cfg": cfg, "negative": negative})
+        opts = pick_options(declared, {"duration": f"{secs:g}" if secs is not None else None,
+                                       "steps": steps, "seed": seed, "cfg": cfg,
+                                       "negative": negative, "voice": voice})
         for k, v in opts.items():
             _check(L, L.audiocpp_request_set_option(req, k.encode(), v.encode()), f"ตั้งค่า {k}")
-        _check(L, L.audiocpp_session_run(sess, req, ctypes.byref(res)), "เจนเพลง")
+        _check(L, L.audiocpp_session_run(sess, req, ctypes.byref(res)), f"เจน{label}")
         samples = ctypes.POINTER(ctypes.c_float)()
         frames, rate, ch = ctypes.c_size_t(), ctypes.c_int(), ctypes.c_int()
         _check(L, L.audiocpp_result_audio(res, ctypes.byref(samples), ctypes.byref(frames),
@@ -223,6 +284,36 @@ def generate_music(prompt, seconds, out_wav, seed=None, steps=None, cfg=None, ne
             L.audiocpp_model_free(model)
         if reg:
             L.audiocpp_registry_free(reg)
+
+
+def generate_music(prompt, seconds, out_wav, seed=None, steps=None, cfg=None, negative="",
+                   model_path=None, backend="vulkan", cancel_event=None):
+    """เจนเพลงจากคำบรรยาย ยาว seconds วิ เขียน WAV (float32) คืน (out_wav, sample_rate, channels).
+
+    เรียก DLL ตรง ๆ (ctypes ปล่อย GIL ระหว่างรัน) — ยกเลิกกลางคันไม่ได้ เช็คก่อน/หลังเท่านั้น."""
+    return _run_gen("music", prompt, seconds, out_wav, seed=seed, steps=steps, cfg=cfg,
+                    negative=negative, model_path=model_path, backend=backend,
+                    cancel_event=cancel_event)
+
+
+def generate_sfx(prompt, seconds, out_wav, seed=None, steps=None, cfg=None, negative="",
+                 model_path=None, backend="vulkan", cancel_event=None):
+    """เจนเสียงเอฟเฟกต์ (เช่น 'thunder strike, heavy rain') ยาว seconds วิ (ไม่เกิน 30 วิ).
+
+    ต้องมีโมเดล SFX (template AudioCpp_StableAudio3_SFX ของ Amuse 4.0) — ไม่มี raise พร้อมบอกที่โหลด."""
+    return _run_gen("sfx", prompt, seconds, out_wav, seed=seed, steps=steps, cfg=cfg,
+                    negative=negative, model_path=model_path, backend=backend,
+                    cancel_event=cancel_event)
+
+
+def generate_tts(text, out_wav, voice=None, seconds=None, seed=None, steps=None, cfg=None,
+                 model_path=None, backend="vulkan", cancel_event=None):
+    """พากย์เสียงจากข้อความ (ภาษาอังกฤษ) เขียน WAV — voice = ชื่อเสียง (ถ้าโมเดลรองรับ).
+
+    seconds ว่าง = ยาวตามข้อความ; ต้องมีโมเดล TTS (เช่น ChatterboxTurbo/Qwen3TTS)."""
+    return _run_gen("tts", text, seconds, out_wav, seed=seed, steps=steps, cfg=cfg,
+                    negative="", voice=voice, model_path=model_path, backend=backend,
+                    cancel_event=cancel_event)
 
 
 def write_wav_float(path, raw, rate, channels):
@@ -311,3 +402,80 @@ def add_music_to_clip(video, prompt, seed=None, steps=None, cfg=None, negative="
         if p.returncode != 0 or not os.path.isfile(out):
             raise AudioError(f"ffmpeg รวมเพลงเข้าคลิปไม่สำเร็จ:\n{(p.stderr or '')[-600:]}")
     return out, secs
+
+
+def _add_gen_args(p, with_negative=True):
+    p.add_argument("-o", "--output", required=True, help="ไฟล์ WAV ปลายทาง")
+    p.add_argument("--seconds", type=float, required=True, help="ความยาววินาที")
+    p.add_argument("--seed", type=int, default=None)
+    p.add_argument("--steps", type=int, default=None)
+    p.add_argument("--cfg", type=float, default=None)
+    if with_negative:
+        p.add_argument("-n", "--negative", default="")
+    p.add_argument("--model", default=None, help="path โมเดล .gguf (ค่าเริ่มหาเอง)")
+    p.add_argument("--backend", default="vulkan")
+
+
+def main(argv=None):
+    """CLI บางๆ ห่อ library — GUI เดิมเรียก generate_*/add_music_to_clip เหมือนเดิม."""
+    ap = argparse.ArgumentParser(description="เจนเพลง/SFX/พากย์เสียง (audio.cpp + Amuse runtime)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p_m = sub.add_parser("music", help="เจนเพลงยาวตามวินาทีเป็น WAV")
+    p_m.add_argument("prompt", help="คำบรรยายเพลงภาษาอังกฤษ")
+    _add_gen_args(p_m)
+    p_s = sub.add_parser("sfx", help="เจนเสียงเอฟเฟกต์ (ไม่เกิน 30 วิ) เป็น WAV")
+    p_s.add_argument("prompt", help="คำบรรยายเสียงภาษาอังกฤษ")
+    _add_gen_args(p_s)
+    p_t = sub.add_parser("tts", help="พากย์เสียงจากข้อความเป็น WAV")
+    p_t.add_argument("text", help="ข้อความภาษาอังกฤษที่จะพากย์")
+    p_t.add_argument("-o", "--output", required=True)
+    p_t.add_argument("--voice", default=None, help="ชื่อเสียง (ถ้าโมเดลรองรับ)")
+    p_t.add_argument("--seconds", type=float, default=None, help="ว่าง = ยาวตามข้อความ")
+    p_t.add_argument("--seed", type=int, default=None)
+    p_t.add_argument("--steps", type=int, default=None)
+    p_t.add_argument("--cfg", type=float, default=None)
+    p_t.add_argument("--model", default=None)
+    p_t.add_argument("--backend", default="vulkan")
+    p_x = sub.add_parser("mux", help="เจนเพลงยาวเท่าคลิปแล้วรวมเป็นไฟล์ใหม่")
+    p_x.add_argument("video", help="คลิปต้นฉบับ")
+    p_x.add_argument("prompt", help="คำบรรยายเพลงภาษาอังกฤษ")
+    p_x.add_argument("-o", "--output", default=None, help="ไฟล์ปลายทาง (ค่าเริ่ม <ชื่อ>_music<สกุล>)")
+    p_x.add_argument("--seed", type=int, default=None)
+    p_x.add_argument("--steps", type=int, default=None)
+    p_x.add_argument("--cfg", type=float, default=None)
+    p_x.add_argument("-n", "--negative", default="")
+    p_x.add_argument("--volume", type=float, default=1.0)
+    args = ap.parse_args(argv)
+    try:
+        if args.cmd == "music":
+            out, rate, ch = generate_music(args.prompt, args.seconds, args.output,
+                                           seed=args.seed, steps=args.steps, cfg=args.cfg,
+                                           negative=args.negative, model_path=args.model,
+                                           backend=args.backend)
+            print("saved: %s (%d Hz, %d ch)" % (out, rate, ch))
+        elif args.cmd == "sfx":
+            out, rate, ch = generate_sfx(args.prompt, args.seconds, args.output,
+                                         seed=args.seed, steps=args.steps, cfg=args.cfg,
+                                         negative=args.negative, model_path=args.model,
+                                         backend=args.backend)
+            print("saved: %s (%d Hz, %d ch)" % (out, rate, ch))
+        elif args.cmd == "tts":
+            out, rate, ch = generate_tts(args.text, args.output, voice=args.voice,
+                                         seconds=args.seconds, seed=args.seed,
+                                         steps=args.steps, cfg=args.cfg,
+                                         model_path=args.model, backend=args.backend)
+            print("saved: %s (%d Hz, %d ch)" % (out, rate, ch))
+        else:
+            out, secs = add_music_to_clip(args.video, args.prompt, seed=args.seed,
+                                          steps=args.steps, cfg=args.cfg,
+                                          negative=args.negative, volume=args.volume,
+                                          out=args.output)
+            print("saved: %s (%.2f s)" % (out, secs))
+        return 0
+    except (AudioError, FileNotFoundError, ValueError) as e:
+        print("ผิดพลาด: %s" % e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -401,6 +401,39 @@ def test_sd_cli_for_rocm():
         generate.SD_CLI_ROCM = old_rocm
 
 
+def test_hip_sdk_dll_path_and_versioned_discovery():
+    """โฟลเดอร์ sdcli-<รุ่น>/sdcli-rocm-<รุ่น> ต้องเจออัตโนมัติ (rocm ดูจากชื่อ/rocblas);
+    ensure_rocm_dll_path ต้องเรียกซ้ำได้และไม่แตะ PATH ซ้ำซ้อน."""
+    import os
+    import tempfile
+    import generate
+    with tempfile.TemporaryDirectory() as td:
+        old_app_dir = generate.app_dir
+        generate.app_dir = lambda: td
+        try:
+            assert generate._sdcli_candidates(False) == []
+            assert generate._sdcli_candidates(True) == []
+            vulkan = os.path.join(td, "sdcli-1158", "bin", "sd-cli.exe")
+            os.makedirs(os.path.dirname(vulkan))
+            open(vulkan, "w").close()
+            rocm = os.path.join(td, "sdcli-rocm-1158", "bin", "sd-cli.exe")
+            os.makedirs(os.path.dirname(rocm))
+            open(rocm, "w").close()
+            open(os.path.join(td, "sdcli-rocm-1158", "bin", "rocblas.dll"), "w").close()
+            assert generate.resolve_sd_cli_alt() == vulkan  # ใหม่สุดสาย Vulkan
+            assert generate.resolve_sd_cli_rocm() == rocm  # ใหม่สุดสาย ROCm
+            assert generate.path_tag(rocm) == "rocm-1158"
+            before = os.environ.get("PATH", "")
+            assert generate.ensure_rocm_dll_path() == bool(generate.hip_sdk_bin_dirs())
+            generate.ensure_rocm_dll_path()  # ซ้ำต้องไม่เติมเบิ้ล
+            after = os.environ.get("PATH", "")
+            assert after.split(os.pathsep).count(
+                generate.hip_sdk_bin_dirs()[0]) <= 1 if generate.hip_sdk_bin_dirs() else True
+            assert len(after) >= len(before)
+        finally:
+            generate.app_dir = old_app_dir
+
+
 def test_face_engine_fallback():
     """Amuse 4.0 ไม่มี --ip-adapter → face_engine ต้องสลับไป alt/rocm ที่มี; ไม่มีเลย raise."""
     import os
@@ -575,6 +608,27 @@ def test_controlnet_args():
                 pass
             else:
                 raise AssertionError("missing control image should raise")
+            a = generate.control_args("new.exe", "sdxl-turbo", dict(ctl, type="tile"), 64, 64, td)
+            assert a[a.index("--control-type") + 1] == "tile"
+            a = generate.control_args("new.exe", "sdxl-turbo", dict(ctl, type="lineart"), 64, 64, td)
+            assert a[a.index("--control-type") + 1] == "lineart"  # alias ส่งต่อตามตัวอักษร
+            cdir = os.path.join(td, "frames")
+            os.makedirs(cdir)
+            Image.new("RGB", (32, 32), (1, 2, 3)).save(os.path.join(cdir, "f0.png"))
+            a = generate.control_args("new.exe", "sdxl-turbo",
+                                      {"video": cdir, "type": "depth",
+                                       "strength": 1.0}, 64, 64, td)
+            assert a[a.index("--control-video") + 1] == os.path.abspath(cdir)
+            assert "--control-image" not in a
+            for bad in [{"image": ref, "video": cdir},
+                        {"video": os.path.join(td, "nope.mp4")},
+                        {"image": ref, "type": "pose"}]:
+                try:
+                    generate.control_args("new.exe", "sdxl-turbo", dict(bad, strength=1), 64, 64, td)
+                except (ValueError, FileNotFoundError):
+                    pass
+                else:
+                    raise AssertionError(f"{bad} should raise")
         finally:
             generate.CONTROLNET_DIR, generate.AMUSE_MODELS = old
             generate._ENGINE_HELP_CACHE.clear()
@@ -674,6 +728,57 @@ def test_audio_gen_helpers():
             pass
         else:
             raise AssertionError(f"{bad} should raise ValueError")
+    # SFX/TTS: โมเดลหายบอกที่โหลด, ค่าผิด raise, voice จับชื่อถูก
+    assert audio_gen.pick_options({"voice": ("", "", "", "")},
+                                  {"voice": "narrator"}) == {"voice": "narrator"}
+    assert audio_gen.pick_options({}, {"voice": "a"}) == {"voice": "a"}
+    for bad in [("", 5), ("x", 0), ("x", 31)]:
+        try:
+            audio_gen.generate_sfx(bad[0], bad[1], "x.wav", model_path="x.gguf")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"sfx {bad} should raise ValueError")
+    _finders = (audio_gen.sfx_model, audio_gen.tts_model)
+    audio_gen.sfx_model = lambda: ""
+    audio_gen.tts_model = lambda: ""
+    try:
+        assert not audio_gen.available("sfx") and not audio_gen.available("tts")
+        try:
+            audio_gen.generate_sfx("x", 5, "x.wav")
+        except FileNotFoundError as e:
+            assert "GENJAB_SFX_MODEL" in str(e), str(e)
+        else:
+            raise AssertionError("missing sfx model should raise FileNotFoundError")
+        for bad_kw in [{"text": ""}, {"seconds": 0}, {"seconds": 121}]:
+            kw = {"text": "hello", "out_wav": "x.wav", "model_path": "x.gguf"}
+            kw.update(bad_kw)
+            try:
+                audio_gen.generate_tts(**kw)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"tts {bad_kw} should raise ValueError")
+        try:
+            audio_gen.generate_tts("hello", "x.wav")
+        except FileNotFoundError as e:
+            assert "GENJAB_TTS_MODEL" in str(e), str(e)
+        else:
+            raise AssertionError("missing tts model should raise FileNotFoundError")
+    finally:
+        audio_gen.sfx_model, audio_gen.tts_model = _finders
+    try:
+        audio_gen.generate_tts("hello world", "x.wav", model_path="x.gguf", seconds=0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("tts secs=0 should raise ValueError")
+    try:
+        audio_gen.available("karaoke")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unknown kind should raise ValueError")
 
 
 def test_model_files_sd_turbo_local_models():
@@ -734,6 +839,10 @@ def test_subprocess_hides_console():
         open(fake_model, "w").close()
         old_cli, old_model = generate.SD_CLI, generate.MODEL
         generate.SD_CLI, generate.MODEL = fake_exe, fake_model
+        old_cache = dict(generate._ENGINE_HELP_CACHE)
+        old_auto = dict(generate._AUTO_BACKEND_CACHE)
+        generate._ENGINE_HELP_CACHE[fake_exe] = "--preview --backend"
+        generate._AUTO_BACKEND_CACHE[fake_exe] = ""
         subprocess.run = fake_run
         try:
             txt2img("x", steps=1, size=256, seed=1)
@@ -741,6 +850,10 @@ def test_subprocess_hides_console():
         finally:
             subprocess.run = real_run
             generate.SD_CLI, generate.MODEL = old_cli, old_model
+            generate._ENGINE_HELP_CACHE.clear()
+            generate._ENGINE_HELP_CACHE.update(old_cache)
+            generate._AUTO_BACKEND_CACHE.clear()
+            generate._AUTO_BACKEND_CACHE.update(old_auto)
     assert len(calls) == 2
     want = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     for kw in calls:
@@ -1148,7 +1261,7 @@ def test_txt2img_fibo2_argv():
         finally:
             subprocess.run = real_run
             generate.SD_CLI, generate.AMUSE_MODELS = old_cli, old_amuse
-    cmd = calls[0]
+    cmd = next(c for c in calls if "-o" in c)
     assert cmd[cmd.index("--diffusion-model") + 1].endswith("fibo2_edit_turbo-Q8_0.gguf"), cmd
     assert cmd[cmd.index("--llm") + 1].endswith("Qwen3VL-4B-Instruct-Q8_0.gguf"), cmd
     assert cmd[cmd.index("--llm_vision") + 1].endswith("mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf"), cmd
@@ -1232,7 +1345,7 @@ def test_txt2img_moss_sft_argv():
         finally:
             subprocess.run = real_run
             generate.SD_CLI, generate.AMUSE_MODELS = old_cli, old_amuse
-    cmd = calls[0]
+    cmd = next(c for c in calls if "-o" in c)
     assert cmd[cmd.index("--diffusion-model") + 1].endswith("MOSS-Image-SFT-Q8_0.gguf"), cmd
     assert cmd[cmd.index("--llm") + 1].endswith("Qwen3.5-9B-Q8_0.gguf"), cmd
     assert cmd[cmd.index("--vae") + 1].endswith("diffusion_pytorch_model.safetensors"), cmd
@@ -1429,7 +1542,7 @@ def test_txt2img_iris_turbo_argv():
         finally:
             subprocess.run = real_run
             generate.SD_CLI, generate.LOCAL_MODELS, generate.AMUSE_MODELS = old_cli, old_local, old_amuse
-    cmd = calls[0]
+    cmd = next(c for c in calls if "-o" in c)
     assert cmd[cmd.index("--diffusion-model") + 1].endswith("iris-3b-turbo.safetensors"), cmd
     assert cmd[cmd.index("--llm") + 1].endswith("Qwen3VL-4B-Instruct-Q8_0.gguf"), cmd
     assert "--offload-to-cpu" not in cmd, cmd
@@ -1468,7 +1581,7 @@ def test_txt2img_flux2_dev_argv():
         finally:
             subprocess.run = real_run
             generate.SD_CLI, generate.LOCAL_MODELS = old_cli, old_local
-    cmd = calls[0]
+    cmd = next(c for c in calls if "-o" in c)
     assert cmd[cmd.index("--diffusion-model") + 1].endswith("flux2-dev-Q4_K_M.gguf"), cmd
     assert cmd[cmd.index("--llm") + 1].endswith("Mistral-Small-3.2-24B-Instruct-2506-Q4_K_M.gguf"), cmd
     assert cmd[cmd.index("--vae") + 1].endswith("flux2-vae.safetensors"), cmd
@@ -1546,7 +1659,7 @@ def test_txt2img_minimax_h3_image_argv():
         finally:
             subprocess.run = real_run
             generate.SD_CLI, generate.AMUSE_MODELS = old_cli, old_amuse
-    cmd = calls[0]
+    cmd = next(c for c in calls if "-o" in c)
     assert cmd[cmd.index("--diffusion-model") + 1].endswith("minimax_h3_image_pruned_int8_convrot.safetensors"), cmd
     assert cmd[cmd.index("--llm") + 1].endswith("qwen3vl_32b_minimax_h3-Q4_K_M.gguf"), cmd
     assert cmd[cmd.index("--vae") + 1].endswith("minimax_h3_image_vae_fp16.safetensors"), cmd
@@ -1637,7 +1750,7 @@ def test_txt2img_zimage_argv():
             subprocess.run = real_run
             generate.SD_CLI, generate.LOCAL_MODELS = old_cli, old_local
             generate.AMUSE_MODELS = old_amuse
-    cmd = calls[0]
+    cmd = next(c for c in calls if "-o" in c)
     assert cmd[cmd.index("--diffusion-model") + 1].endswith("z_image_turbo-Q4_K.gguf"), cmd
     assert cmd[cmd.index("--llm") + 1].endswith("Qwen3-4B-Instruct-2507-Q4_K_M.gguf"), cmd
     assert cmd[cmd.index("--vae") + 1].endswith("diffusion_pytorch_model.safetensors"), cmd
@@ -1802,7 +1915,7 @@ def test_img2img_sends_init_and_strength():
             subprocess.run = real_run
             generate.SD_CLI, generate.MODEL = old_cli, old_model
     assert seed == 3 and img.size == (8, 8)
-    cmd = calls[0]
+    cmd = next(c for c in calls if "-o" in c)
     assert cmd[cmd.index("-i") + 1] == init, cmd
     assert cmd[cmd.index("--strength") + 1] == "0.6", cmd
     assert cmd[cmd.index("-W") + 1] == "256", cmd
@@ -1919,7 +2032,7 @@ def test_img2img_face_sends_argv():
             subprocess.run = real_run
             generate.SD_CLI, generate.SDXL_TURBO, generate.LOCAL_MODELS = old_cli, old_turbo, old_local
     assert seed == 3 and img.size == (8, 8)
-    cmd = calls[0]
+    cmd = next(c for c in calls if "-o" in c)
     assert cmd[cmd.index("--ip-adapter") + 1] == a, cmd
     assert cmd[cmd.index("--clip_vision") + 1] == v, cmd
     assert cmd[cmd.index("--ip-adapter-image") + 1] == os.path.abspath(init), cmd
@@ -2052,7 +2165,7 @@ def test_img2vid_sends_argv():
             subprocess.run = real_run
             generate.SD_CLI, generate.LOCAL_MODELS = old_cli, old_local
     assert seed == 5 and path.endswith("v.webm")
-    cmd = calls[0]
+    cmd = next(c for c in calls if "-o" in c)
     assert cmd[cmd.index("-M") + 1] == "vid_gen", cmd
     assert cmd[cmd.index("--diffusion-model") + 1] == trio["diffusion"], cmd
     assert cmd[cmd.index("--t5xxl") + 1] == trio["t5xxl"], cmd
@@ -2063,6 +2176,127 @@ def test_img2vid_sends_argv():
     assert cmd[cmd.index("--video-frames") + 1] == "17", cmd
     assert cmd[cmd.index("--flow-shift") + 1] == "3.0", cmd
     assert cmd[cmd.index("--sampling-method") + 1] == "euler", cmd
+
+
+def test_txt2vid_ref_argv():
+    import os
+    import subprocess
+    import tempfile
+    import types
+    import generate
+    from PIL import Image
+    calls = []
+    real_run = subprocess.run
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        out = cmd[cmd.index("-o") + 1]
+        with open(out, "wb") as f:
+            f.write(bytes.fromhex("1a45dfa3"))
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    with tempfile.TemporaryDirectory() as td:
+        fake_exe = os.path.join(td, "sd-cli.exe")
+        open(fake_exe, "w").close()
+        trio = {"diffusion": os.path.join(td, "Wan2.2-TI2V-5B-Q8_0.gguf"),
+                "t5xxl": os.path.join(td, "umt5-xxl-encoder-Q8_0.gguf"),
+                "vae": os.path.join(td, "wan2.2_vae.safetensors")}
+        for p in trio.values():
+            open(p, "w").close()
+        r1 = os.path.join(td, "ref1.png")
+        r2 = os.path.join(td, "ref2.png")
+        Image.new("RGB", (64, 64), (1, 2, 3)).save(r1)
+        Image.new("RGB", (64, 64), (4, 5, 6)).save(r2)
+        snd = os.path.join(td, "drive.wav")
+        open(snd, "w").close()
+        old_cli, old_local = generate.SD_CLI, generate.LOCAL_MODELS
+        generate.SD_CLI, generate.LOCAL_MODELS = fake_exe, td
+        subprocess.run = fake_run
+        try:
+            path, seed = generate.txt2vid(
+                "dance", model="wan22-5b", width=480, height=272,
+                frames=17, fps=16, steps=2, seed=3,
+                ref_image=[r1, r2], audio=snd,
+                output=os.path.join(td, "r.webm"))
+        finally:
+            subprocess.run = real_run
+            generate.SD_CLI, generate.LOCAL_MODELS = old_cli, old_local
+    assert seed == 3 and path.endswith("r.webm")
+    cmd = next(c for c in calls if "-o" in c)
+    refs = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-r"]
+    assert refs == [os.path.abspath(r1), os.path.abspath(r2)], cmd
+    assert cmd[cmd.index("--audio") + 1] == os.path.abspath(snd), cmd
+
+
+def test_txt2vid_ref_missing_without_sdcli():
+    import os
+    import tempfile
+    import generate
+    old_cli = generate.SD_CLI
+    generate.SD_CLI = os.path.join(tempfile.gettempdir(), "no-sd-cli-here.exe")
+    try:
+        try:
+            generate.txt2vid("x", model="wan22-5b", ref_image=os.path.join(
+                tempfile.gettempdir(), "no-ref-here.png"),
+                output=os.path.join(tempfile.gettempdir(), "x.webm"))
+        except FileNotFoundError:
+            pass
+        else:
+            raise AssertionError("รูปอ้างอิงหายควร raise FileNotFoundError")
+        try:
+            generate.img2vid(os.path.join(tempfile.gettempdir(), "no-init.png"),
+                             "x", audio=os.path.join(tempfile.gettempdir(),
+                                                     "no-snd.wav"),
+                             output=os.path.join(tempfile.gettempdir(), "x.webm"))
+        except (FileNotFoundError, ValueError):
+            pass
+        else:
+            raise AssertionError("ไฟล์หายควร raise (init ก่อน audio)")
+    finally:
+        generate.SD_CLI = old_cli
+
+
+def test_img2vid_audio_argv():
+    import os
+    import subprocess
+    import tempfile
+    import types
+    import generate
+    from PIL import Image
+    calls = []
+    real_run = subprocess.run
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        out = cmd[cmd.index("-o") + 1]
+        with open(out, "wb") as f:
+            f.write(bytes.fromhex("1a45dfa3"))
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    with tempfile.TemporaryDirectory() as td:
+        fake_exe = os.path.join(td, "sd-cli.exe")
+        open(fake_exe, "w").close()
+        trio = {"diffusion": os.path.join(td, "Wan2.2-TI2V-5B-Q8_0.gguf"),
+                "t5xxl": os.path.join(td, "umt5-xxl-encoder-Q8_0.gguf"),
+                "vae": os.path.join(td, "wan2.2_vae.safetensors")}
+        for p in trio.values():
+            open(p, "w").close()
+        init = os.path.join(td, "in.png")
+        Image.new("RGB", (1024, 576), (10, 20, 30)).save(init)
+        snd = os.path.join(td, "drive.wav")
+        open(snd, "w").close()
+        old_cli, old_local = generate.SD_CLI, generate.LOCAL_MODELS
+        generate.SD_CLI, generate.LOCAL_MODELS = fake_exe, td
+        subprocess.run = fake_run
+        try:
+            generate.img2vid(init, "drift", size=512, frames=17, fps=16,
+                             steps=10, seed=5, audio=snd,
+                             output=os.path.join(td, "v.webm"))
+        finally:
+            subprocess.run = real_run
+            generate.SD_CLI, generate.LOCAL_MODELS = old_cli, old_local
+    _vcmd = next(c for c in calls if "-o" in c)
+    assert _vcmd[_vcmd.index("--audio") + 1] == os.path.abspath(snd)
 
 
 def test_img2vid_wan22_tiny():
@@ -2214,6 +2448,275 @@ def test_upscale_argv_and_failures():
             generate.SD_CLI, generate.UPSCALE_DIR = old[0], old[1]
             if old[2] is not None:
                 os.environ["TEXT2IMAGE_UPSCALER"] = old[2]
+
+
+def test_hires_args():
+    import os
+    import tempfile
+    import generate
+    assert generate.hires_args() == []
+    assert generate.hires_args(False, hires_scale=0) == []
+    a = generate.hires_args(True)
+    assert a[:4] == ["--hires", "--hires-upscaler", "Latent", "--hires-scale"], a
+    assert "--hires-denoising-strength" in a
+    b = generate.hires_args(True, hires_upscaler="Latent", hires_width=1024,
+                            hires_height=768, hires_steps=10)
+    assert "--hires-width" in b and "--hires-height" in b and "--hires-steps" in b
+    assert "--hires-scale" not in b
+    for bad in ({"hires_scale": 0}, {"hires_scale": -1}, {"hires_strength": 2},
+                {"hires_strength": -0.1}, {"hires_width": -8}):
+        kw = {"hires": True}
+        kw.update(bad)
+        try:
+            generate.hires_args(**kw)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"hires {bad} ควร raise ValueError")
+    try:
+        generate.hires_args(True, hires_upscaler="no-such-upscaler-xyz")
+    except FileNotFoundError:
+        pass
+    else:
+        raise AssertionError("upscaler ไม่มีควร raise FileNotFoundError")
+    with tempfile.TemporaryDirectory() as td:
+        model = os.path.join(td, "RealESRGAN_x4plus_anime_6B.pth")
+        open(model, "w").close()
+        old = generate.UPSCALE_DIR
+        generate.UPSCALE_DIR = td
+        try:
+            c = generate.hires_args(True, hires_upscaler="RealESRGAN_x4plus_anime_6B")
+            assert c[c.index("--hires-upscalers-dir") + 1] == td, c
+            assert "RealESRGAN_x4plus_anime_6B" in c, c
+            assert generate.list_upscalers() == {"RealESRGAN_x4plus_anime_6B": model}
+        finally:
+            generate.UPSCALE_DIR = old
+
+
+def test_backend_args():
+    import os
+    import subprocess
+    import types
+    import generate
+    keys = ["GENJAB_BACKEND", "GENJAB_PARAMS_BACKEND", "GENJAB_SPLIT_MODE",
+            "GENJAB_RPC_SERVERS", "GENJAB_MAX_VRAM", "GENJAB_CACHE_MODE",
+            "GENJAB_CACHE_OPTION", "GENJAB_THREADS", "GENJAB_AUTO_FIT",
+            "GENJAB_OFFLOAD_CPU"]
+    old = {k: os.environ.get(k) for k in keys}
+    old_cache = dict(generate._ENGINE_HELP_CACHE)
+    try:
+        for k in keys:
+            os.environ.pop(k, None)
+        assert generate.backend_args() == []
+        assert generate.backend_args("whatever.exe") == []  # ไม่มี --help = มีทุกแฟล็ก? ไม่มี env ก็ว่าง
+        os.environ["GENJAB_BACKEND"] = "cpu"
+        os.environ["GENJAB_MAX_VRAM"] = "6"
+        os.environ["GENJAB_CACHE_MODE"] = "easycache"
+        os.environ["GENJAB_CACHE_OPTION"] = "threshold=0.25"
+        os.environ["GENJAB_THREADS"] = "8"
+        os.environ["GENJAB_AUTO_FIT"] = "off"
+        os.environ["GENJAB_OFFLOAD_CPU"] = "yes"
+        a = generate.backend_args()
+        assert a[a.index("--backend") + 1] == "cpu"
+        assert a[a.index("--max-vram") + 1] == "6"
+        assert a[a.index("--cache-mode") + 1] == "easycache"
+        assert a[a.index("--cache-option") + 1] == "threshold=0.25"
+        assert a[a.index("--threads") + 1] == "8"
+        assert a[a.index("--auto-fit") + 1] == "off"
+        assert "--offload-to-cpu" in a
+        # ค่าผิดไม่ส่ง
+        os.environ["GENJAB_THREADS"] = "0"
+        os.environ["GENJAB_AUTO_FIT"] = "maybe"
+        os.environ["GENJAB_OFFLOAD_CPU"] = "no"
+        b = generate.backend_args()
+        assert "--threads" not in b and "--auto-fit" not in b and "--offload-to-cpu" not in b
+        # engine เก่าไม่มีแฟล็กใหม่ → ไม่ส่งแฟล็กนั้น (แต่ส่งตัวที่มี)
+        generate._ENGINE_HELP_CACHE["old.exe"] = "--backend --max-vram"
+        os.environ["GENJAB_BACKEND"] = "cpu"
+        os.environ["GENJAB_PARAMS_BACKEND"] = "diffusion=disk"
+        os.environ["GENJAB_THREADS"] = "4"
+        c = generate.backend_args("old.exe")
+        assert "--backend" in c and "--params-backend" not in c and "--threads" not in c
+        # auto: ไม่ตั้ง env + เจอ Vulkan1 → แยก diffusion/te; ตั้ง env ว่าง = การ์ดเดียว
+        for k in keys:
+            os.environ.pop(k, None)
+        generate._ENGINE_HELP_CACHE["auto.exe"] = "--backend"
+        generate._AUTO_BACKEND_CACHE.clear()
+        real_run = subprocess.run
+        subprocess.run = lambda *a, **k: types.SimpleNamespace(
+            returncode=0, stdout="Vulkan0\tGPU0\nVulkan1\tGPU1\nCPU\tCPU\n", stderr="")
+        try:
+            d = generate.backend_args("auto.exe")
+            assert d == ["--backend", "diffusion=vulkan0,te=vulkan1"], d
+            subprocess.run = lambda *a, **k: types.SimpleNamespace(
+                returncode=0, stdout="Vulkan0\tGPU0\n", stderr="")
+            generate._AUTO_BACKEND_CACHE.clear()
+            assert generate.backend_args("auto.exe") == []
+            os.environ["GENJAB_BACKEND"] = ""
+            generate._AUTO_BACKEND_CACHE.clear()
+            assert generate.backend_args("auto.exe") == []
+        finally:
+            subprocess.run = real_run
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        generate._ENGINE_HELP_CACHE.clear()
+        generate._ENGINE_HELP_CACHE.update(old_cache)
+
+
+def test_preview_and_metadata():
+    import os
+    import subprocess
+    import tempfile
+    import types
+    import generate
+    old_cache = dict(generate._ENGINE_HELP_CACHE)
+    with tempfile.TemporaryDirectory() as td:
+        try:
+            generate._ENGINE_HELP_CACHE["pv.exe"] = "--preview --preview-noisy --preview-path --preview-interval"
+            generate._ENGINE_HELP_CACHE["plain.exe"] = "--help nothing"
+            assert generate.preview_args("pv.exe", td, None) == ([], None)
+            assert generate.preview_args("plain.exe", td, lambda im: None) == ([], None)
+            args, watch = generate.preview_args("pv.exe", td, lambda im: None)
+            assert args[:2] == ["--preview", "proj"] and args[args.index("--preview-interval") + 1] == "1"
+            assert watch[0].endswith("preview.png")
+            args, _ = generate.preview_args("pv.exe", td, lambda im: None,
+                                            method="vae", files={"vae": "v.safetensors"},
+                                            noisy=True, interval=2)
+            assert args[1] == "vae" and "--preview-noisy" in args
+            generate._ENGINE_HELP_CACHE["oldpv.exe"] = "--preview --preview-path"
+            args, _ = generate.preview_args("oldpv.exe", td, lambda im: None, noisy=True)
+            assert "--preview-noisy" not in args  # engine เก่าไม่มีแฟล็กนี้ → ไม่ส่ง
+            for kw, err in [({"method": "x"}, ValueError),
+                            ({"method": "tae"}, FileNotFoundError),
+                            ({"method": "vae"}, FileNotFoundError),
+                            ({"interval": -1}, ValueError)]:
+                try:
+                    generate.preview_args("pv.exe", td, lambda im: None, **kw)
+                except err:
+                    pass
+                else:
+                    raise AssertionError(f"{kw} should raise {err}")
+        finally:
+            generate._ENGINE_HELP_CACHE.clear()
+            generate._ENGINE_HELP_CACHE.update(old_cache)
+    # metadata: ไฟล์หาย/ฟอร์แมตผิด/engine เก่า/parse ผล
+    try:
+        generate.read_image_metadata(os.path.join(tempfile.gettempdir(), "no-pic.png"))
+    except FileNotFoundError:
+        pass
+    else:
+        raise AssertionError("missing image should raise FileNotFoundError")
+    with tempfile.TemporaryDirectory() as td:
+        pic = os.path.join(td, "p.png")
+        open(pic, "w").close()
+        try:
+            generate.read_image_metadata(pic, output_format="xml")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("bad format should raise ValueError")
+        old_cli, old_run = generate.SD_CLI, subprocess.run
+        fake = os.path.join(td, "sd-cli.exe")
+        open(fake, "w").close()
+        generate.SD_CLI = fake
+        generate._ENGINE_HELP_CACHE[fake] = "--image --info-mode"
+        try:
+            try:
+                generate.read_image_metadata(pic)
+            except RuntimeError as e:
+                assert "metadata" in str(e)
+            else:
+                raise AssertionError("old engine should raise RuntimeError")
+            generate._ENGINE_HELP_CACHE[fake] = "--image -M metadata --metadata-format"
+            subprocess.run = lambda *a, **k: types.SimpleNamespace(
+                returncode=0, stdout='{"prompt": "a cat"}', stderr="")
+            try:
+                assert generate.read_image_metadata(pic) == {"prompt": "a cat"}
+                assert generate.read_image_metadata(pic, output_format="text") == '{"prompt": "a cat"}'
+                subprocess.run = lambda *a, **k: types.SimpleNamespace(
+                    returncode=0, stdout='not json', stderr="")
+                assert generate.read_image_metadata(pic) == {"_raw": "not json"}
+                subprocess.run = lambda *a, **k: types.SimpleNamespace(
+                    returncode=1, stdout="", stderr="boom")
+                try:
+                    generate.read_image_metadata(pic)
+                except RuntimeError:
+                    pass
+                else:
+                    raise AssertionError("rc!=0 should raise RuntimeError")
+            finally:
+                subprocess.run = old_run
+        finally:
+            generate.SD_CLI = old_cli
+            generate._ENGINE_HELP_CACHE.pop(fake, None)
+
+
+def test_gpu_mode_helpers():
+    import os
+    import generate
+    assert generate.gpu_label("dual") == "2 ใบ (แยก diffusion/te)"
+    assert generate.gpu_label("nope") == generate.gpu_label("auto")
+    assert generate.gpu_id("การ์ดใบเดียว") == "single"
+    assert generate.gpu_id("nope") == "auto"
+    old = os.environ.get("GENJAB_BACKEND")
+    try:
+        assert generate.apply_gpu_mode("dual") == "dual"
+        assert os.environ["GENJAB_BACKEND"] == "diffusion=vulkan0,te=vulkan1"
+        assert generate.apply_gpu_mode("single") == "single"
+        assert os.environ["GENJAB_BACKEND"] == ""
+        assert generate.apply_gpu_mode("auto") == "auto"
+        assert "GENJAB_BACKEND" not in os.environ
+        try:
+            generate.apply_gpu_mode("8ใบ")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("bad gpu mode should raise ValueError")
+    finally:
+        if old is None:
+            os.environ.pop("GENJAB_BACKEND", None)
+        else:
+            os.environ["GENJAB_BACKEND"] = old
+
+
+def test_bg_remove_helpers():
+    import os
+    import tempfile
+    import bg_remove
+    from PIL import Image
+    import numpy
+    try:
+        bg_remove.remove_bg(os.path.join(tempfile.gettempdir(), "no-pic-here.png"))
+    except FileNotFoundError:
+        pass
+    else:
+        raise AssertionError("รูปหายควร raise FileNotFoundError")
+    old = bg_remove.birefnet_model
+    bg_remove.birefnet_model = lambda: ""
+    try:
+        assert not bg_remove.available()
+        with tempfile.TemporaryDirectory() as td:
+            pic = os.path.join(td, "p.png")
+            Image.new("RGB", (32, 24), (9, 9, 9)).save(pic)
+            try:
+                bg_remove.remove_bg(pic)
+            except FileNotFoundError as e:
+                assert "BiRefNet" in str(e)
+            else:
+                raise AssertionError("ไม่มีโมเดลควร raise FileNotFoundError")
+    finally:
+        bg_remove.birefnet_model = old
+    im = Image.new("RGB", (64, 48), (200, 100, 50))
+    t = bg_remove._preprocess(im)
+    assert t.shape == (1, 3, 1024, 1024) and t.dtype == numpy.float32
+    mask = bg_remove._postprocess(numpy.zeros((1, 1, 4, 4), dtype=numpy.float32),
+                                       (64, 48))
+    assert mask.size == (64, 48) and mask.mode == "L"
+    assert mask.getextrema() == (128, 128)
 
 
 def test_lora_family_and_compat():
@@ -3198,12 +3701,20 @@ if __name__ == "__main__":
     test_img2img_face_sends_argv()
     test_img2img_mask_argv()
     test_upscale_argv_and_failures()
+    test_hires_args()
+    test_backend_args()
+    test_gpu_mode_helpers()
+    test_preview_and_metadata()
+    test_bg_remove_helpers()
     test_lora_family_and_compat()
     test_custom_sdxl_checkpoints()
     test_fit_video_size()
     test_model_files_wan22_local_first()
     test_img2vid_invalid_without_sdcli()
     test_img2vid_sends_argv()
+    test_txt2vid_ref_argv()
+    test_txt2vid_ref_missing_without_sdcli()
+    test_img2vid_audio_argv()
     test_extend_segments_needed()
     test_resolve_ffmpeg_env_and_missing()
     test_extract_frame_invalid()

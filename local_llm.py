@@ -6,12 +6,14 @@
 server เปิดตอนแปลครั้งแรก (~7 วิ) แปลรอบต่อไป < 1 วิ — ปิดเองเมื่อไม่ได้ใช้ IDLE_SECS
 และ generate ปิดให้ก่อนเจนรูปทุกครั้ง (คืน VRAM ให้โมเดลรูป). ผลแปลจำไว้รายข้อความ.
 """
+import argparse
 import atexit
 import glob
 import json
 import os
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -177,3 +179,26 @@ atexit.register(LLM.stop)
 
 def translate(text):
     return LLM.translate(text)
+
+
+def main(argv=None):
+    """CLI บางๆ ห่อ library — GUI เดิมเรียก translate(text) เหมือนเดิม."""
+    ap = argparse.ArgumentParser(description="แปล prompt ไทย→อังกฤษในเครื่อง (llama-server)")
+    ap.add_argument("text", nargs="?", default=None,
+                    help="ข้อความไทย (ว่าง = อ่านจาก stdin)")
+    args = ap.parse_args(argv)
+    text = args.text
+    if text is None:
+        if sys.stdin.isatty():
+            ap.error("ต้องระบุข้อความ หรือไพพ์ผ่าน stdin")
+        text = sys.stdin.read()
+    try:
+        print(translate(text))
+        return 0
+    except (FileNotFoundError, RuntimeError, ValueError) as e:
+        print("ผิดพลาด: %s" % e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

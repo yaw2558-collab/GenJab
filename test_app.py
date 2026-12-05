@@ -315,7 +315,8 @@ FULL_SETTINGS = {"prompt": "a cat astronaut", "negative": "blurry",
                  "mode": "แปลงรูป", "init_img": "C:/tmp/in.png",
                  "style": "สงกรานต์", "strength": 0.6,
                  "keep_face": True, "face_strength": 0.7, "upscaler": "RealESRGAN_x4plus", "extend_secs": "5",
-                 "engine": "alt", "keep_model": False, "translate_local": False}
+                 "engine": "alt", "keep_model": False, "translate_local": False,
+                 "gpu": "dual"}
 
 
 def test_settings_roundtrip():
@@ -352,6 +353,9 @@ def test_normalize_settings_falls_back():
     assert got["keep_face"] is False and got["face_strength"] == 1.0
     assert got["engine"] == DEFAULT_ENGINE
     assert normalize_settings({"engine": "alt"})["engine"] == "alt"
+    assert normalize_settings({})["gpu"] == "auto"
+    assert normalize_settings({"gpu": "dual"})["gpu"] == "dual"
+    assert normalize_settings({"gpu": "8ใบ"})["gpu"] == "auto"
     # keep_model: ไม่เคยจำ/ค่าพัง = เปิด (ค่าเริ่มต้น), ปิดเฉพาะ False จริง ๆ
     assert normalize_settings({})["keep_model"] is True
     assert normalize_settings({"keep_model": "no"})["keep_model"] is True
@@ -382,7 +386,7 @@ def test_save_out_dir_merges():
 
 def test_collect_settings_maps_widgets():
     import types
-    from app import App, engine_label
+    from app import App, engine_label, gpu_label
 
     class Get:
         def __init__(self, v):
@@ -399,7 +403,8 @@ def test_collect_settings_maps_widgets():
         style=Get("สงกรานต์"), strength=Get(0.6), init_img_path="C:/tmp/in.png",
         keep_face=Get(1), face_strength=Get(0.7),
         upscaler_menu=Get("RealESRGAN_x4plus"), extend_secs=Get("5"),
-        engine=Get(engine_label("amuse")), keep_model=Get(1), translate_local=Get(0))
+        engine=Get(engine_label("amuse")), keep_model=Get(1), translate_local=Get(0),
+        gpu=Get(gpu_label("dual")))
     assert App.collect_settings(self) == {
         "prompt": "a cat", "negative": "blurry", "model": "anima-turbo",
         "size": "1024", "ratio": "9:16", "count": "4", "lora": "some-lora",
@@ -407,7 +412,8 @@ def test_collect_settings_maps_widgets():
         "out_dir": "mydir", "mode": "แปลงรูป", "init_img": "C:/tmp/in.png",
         "style": "สงกรานต์", "strength": 0.6,
         "keep_face": True, "face_strength": 0.7, "upscaler": "RealESRGAN_x4plus", "extend_secs": "5",
-        "engine": "amuse", "keep_model": True, "translate_local": False}
+        "engine": "amuse", "keep_model": True, "translate_local": False,
+        "gpu": "dual"}
 
 
 def test_engine_labels_roundtrip():
@@ -417,6 +423,45 @@ def test_engine_labels_roundtrip():
     assert engine_id(engine_label("rocm")) == "rocm"
     assert engine_id("ป้ายมั่ว") == DEFAULT_ENGINE
     assert engine_label("nope") == engine_label(DEFAULT_ENGINE)
+
+
+def test_gen_log_lines_have_timestamp_and_elapsed():
+    """log()/start/elapsed — มีเวลา [HH:MM:SS] กำกับ, ตัดเก่าเหลือ 300 บรรทัด, stub ไม่มี after ก็ไม่พัง."""
+    import re
+    import types
+    from app import App
+
+    class Box:
+        def __init__(self):
+            self.text = []
+        def configure(self, **kw):
+            pass
+        def insert(self, i, s):
+            self.text.append(s)
+        def index(self, s):
+            return f"{len(self.text)}.0"
+        def delete(self, a, b):
+            self.text = self.text[-300:]
+        def see(self, s):
+            pass
+
+    box = Box()
+    ns = types.SimpleNamespace(
+        after=lambda ms, fn, *a: fn(*a),
+        log_box=box)
+    ns.log = types.MethodType(App.log, ns)
+    ns._append_log = types.MethodType(App._append_log, ns)
+    App._gen_start(ns, "เจนรูป test")
+    assert re.match(r"\[\d{2}:\d{2}:\d{2}\] เริ่มเจนรูป test\n", box.text[-1]), box.text[-1]
+    App.log(ns, "เสร็จ!")
+    assert re.match(r"\[\d{2}:\d{2}:\d{2}\] เสร็จ!\n", box.text[-1]), box.text[-1]
+    assert re.match(r" \(\d+\.\d วิ\)$", App._gen_elapsed(ns)), App._gen_elapsed(ns)
+    assert App._gen_elapsed(types.SimpleNamespace()) == ""  # ยังไม่เริ่มต้องว่าง
+    App.log(types.SimpleNamespace(), "x")  # ไม่มี after/log_box ต้องไม่ raise
+
+    for _ in range(310):  # เกินแล้วต้องตัดเหลือ 300
+        App._append_log(ns, "[00:00:00] x")
+    assert len(box.text) == 300, len(box.text)
 
 
 def test_show_result_clears_seed():
@@ -442,15 +487,19 @@ def test_show_result_clears_seed():
     ns._gen_done = lambda: seen.setdefault("done", True)
     ns.refresh_gallery = lambda: seen.setdefault("gallery", True)
     ns.progress.stop = lambda: seen.setdefault("stop", True)
+    ns.logged = []
+    ns.log = ns.logged.append
+    ns._gen_elapsed = types.MethodType(App._gen_elapsed, ns)
     App.show_result(ns, Image.new("RGB", (8, 8)), "out/pic001.png", 123)
     assert ns.seed.v == "", ns.seed.v  # กดเจนครั้งต่อไปต้องสุ่มใหม่ ไม่ใช้ seed เดิม
     assert "seed 123" in ns.status.cfg["text"]
     assert seen.get("display") == "pic001.png" and seen.get("done") is True
+    assert any("เสร็จ!" in m and "seed 123" in m for m in ns.logged), ns.logged
 
 
 def test_restore_settings_applies():
     import types
-    from app import DEFAULT_ENGINE, MODEL_SIZES, App, engine_label, save_settings
+    from app import DEFAULT_ENGINE, MODEL_SIZES, App, engine_label, gpu_label, save_settings
 
     class W:
         def __init__(self, v=""):
@@ -486,6 +535,7 @@ def test_restore_settings_applies():
             strength=W(0.6), strength_val=W(), btn=W(), size_label=W(),
             keep_face=W(), face_strength=W(0.6), face_strength_val=W(), extend_secs=W(),
             engine=W(), _engine_labels=[engine_label("amuse"), engine_label("alt")],
+            gpu=W(), _gpu_labels=[gpu_label(m) for m in ("auto", "single", "dual")],
             keep_model=W(), translate_local=W(), _lora_names=["(ไม่ใช้)", "my-lora"])
         ns._apply_mode = types.MethodType(App._apply_mode, ns)
         return ns
@@ -535,6 +585,7 @@ def test_restore_settings_applies():
             assert ns.lora.v == "(ไม่ใช้)"
             assert ns.extend_secs.v == "1"
             assert ns.engine.v == engine_label(DEFAULT_ENGINE)
+            assert ns.gpu.v == gpu_label("auto")
             assert ns.mode_btn.v == "เจนรูป" and ns.style.v == "(ไม่ใช้สไตล์)"
             assert ns.convert_frame.cfg.get("packed") is None
             assert ns.btn.cfg["text"] == "เจนรูป"
@@ -608,11 +659,14 @@ def test_work_cancelled_shows_cancelled():
             animate_btn=animate_btn, upscale_btn=upscale_btn, restyle_btn=restyle_btn)
         self.show_cancelled = types.MethodType(App.show_cancelled, self)
         self._gen_done = types.MethodType(App._gen_done, self)
+        self._gen_elapsed = types.MethodType(App._gen_elapsed, self)
+        self.log = lambda msg: calls.append(("log", msg))
         App.work(self, "p", 4, None, 512, 1.0, "", "sd-turbo")
         assert "show_cancelled" in calls, calls
         self.show_cancelled = types.MethodType(App.show_cancelled, self)
         App.show_cancelled(self)
         assert any("ยกเลิกแล้ว" in d.get("text", "") for d in status.kw), status.kw
+        assert any(isinstance(c, tuple) and "ยกเลิกแล้ว" in c[1] for c in calls), calls
         assert {"state": "normal"} in btn.kw, btn.kw
         assert {"state": "disabled"} in cancel_btn.kw, cancel_btn.kw
         assert {"state": "normal"} in animate_btn.kw, animate_btn.kw
@@ -641,7 +695,8 @@ def test_app_img2vid_wired():
     assert app.comfy_i2v is generate.comfy_i2v
     assert app.EXTEND_DURATIONS == ("1", "3", "5", "10", "30", "60", "120")
     assert app.fit_video_size is generate.fit_video_size
-    assert app.I2V_MODELS == ("wan22-5b", "wan22-14b-comfy")
+    assert app.I2V_MODELS == ("wan22-5b", "wan22-14b-comfy", "wan21-14b-i2v",
+                               "wan22-14b-i2v")
 
 
 def test_flow_url():
@@ -1089,6 +1144,7 @@ if __name__ == "__main__":
     test_collect_settings_maps_widgets()
     test_engine_labels_roundtrip()
     test_show_result_clears_seed()
+    test_gen_log_lines_have_timestamp_and_elapsed()
     test_restore_settings_applies()
     test_engine_labels_roundtrip()
     test_log_startup_error()
