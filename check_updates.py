@@ -51,6 +51,7 @@ OPTIONAL_PREFIXES = ("--ip-adapter", "--image-preprocess")
 # ไฟล์โค้ดที่ประกอบคำสั่ง sd-cli — สแกนหาแฟล็กที่ GenJab ใช้จริง
 FLAG_SOURCES = ("generate.py", "appcore.py", "sd_server.py")
 LOG_KEEP_BYTES = 200 * 1024
+DOWNLOAD_SLACK_BYTES = 512 * 1024 * 1024  # เผื่อที่แตกไฟล์ + ไฟล์ชั่วคราว
 
 
 def log(msg):
@@ -203,6 +204,19 @@ def pick_release(releases, need_rocm):
         if best is None or n > best[0]:
             best = (n, sha, {"vulkan": vk, "rocm": rc} if need_rocm else {"vulkan": vk})
     return best
+
+
+def check_free_space(path, need, label):
+    """พื้นที่ว่างต้องพอ — ไม่พอ raise RuntimeError บอกเลข MB (เช็กก่อนเริ่มโหลด)."""
+    try:
+        free = shutil.disk_usage(path).free
+    except OSError as e:
+        raise RuntimeError(f"เช็คพื้นที่ว่าง{label}ไม่ได้: {e}")
+    if free < need:
+        raise RuntimeError(
+            f"พื้นที่ว่าง{label}ไม่พอ: มี {free // 1024 // 1024}MB "
+            f"ต้องใช้ {need // 1024 // 1024}MB — ลบไฟล์แล้วรันใหม่")
+    return free
 
 
 def download_asset(asset, dest):
@@ -392,6 +406,10 @@ def update_channel(kind, n, asset, old_exe, env_name, stage_fn, engine_args,
     if os.path.isfile(tmpzip):
         os.remove(tmpzip)
     log(f"โหลด {label} master-{n} ({asset.get('size', 0) // 1024 // 1024}MB)...")
+    size = asset.get("size", 0)
+    if size:  # ไม่รู้ขนาดไฟล์ข้ามการเช็ก (เซิร์ฟเวอร์เก่าไม่ส่ง size)
+        check_free_space(tempfile.gettempdir(), size + DOWNLOAD_SLACK_BYTES, "ไดรฟ์ temp")
+        check_free_space(ROOT, size * 2 + DOWNLOAD_SLACK_BYTES, "ไดรฟ์ GenJab")
     download_asset(asset, tmpzip)
     log(f"แตกไฟล์ {label} master-{n}...")
     new_exe = stage_fn(n, tmpzip)

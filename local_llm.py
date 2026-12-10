@@ -1,6 +1,6 @@
-"""แปล prompt ไทย→อังกฤษในเครื่อง ด้วย llama-server (llama.cpp ที่มากับ Amuse 4.0) — ไม่ต้องใช้เน็ต/คีย์.
+"""แปล prompt ไทย→อังกฤษในเครื่อง ด้วย llama-server (llama.cpp ที่มากับ Amuse) — ไม่ต้องใช้เน็ต/คีย์.
 
-โมเดล: env GENJAB_LLM_MODEL ก่อน, ตามด้วย Qwen3-4B-Instruct*.gguf ใน models/ ข้างโปรแกรม,
+โมเดล: env GENJAB_LLM_MODEL ก่อน, ตามด้วย Qwen3-4B-Instruct*.gguf (หรือ LFM3*/Granite*/Qwen4*.gguf) ใน models/ ข้างโปรแกรม,
 สุดท้ายไฟล์ .gguf ในโฟลเดอร์ llm ของ Amuse. ตัวรัน: env GENJAB_LLAMA_SERVER หรือของ Amuse.
 
 server เปิดตอนแปลครั้งแรก (~7 วิ) แปลรอบต่อไป < 1 วิ — ปิดเองเมื่อไม่ได้ใช้ IDLE_SECS
@@ -46,9 +46,10 @@ def llm_model():
     env = os.environ.get("GENJAB_LLM_MODEL", "")
     if env:
         return env if os.path.isfile(env) else ""
-    hits = sorted(glob.glob(os.path.join(_app_dir(), "models", "Qwen3-4B-Instruct*.gguf")))
-    if hits:
-        return hits[0]
+    for pat in ("Qwen3-4B-Instruct*.gguf", "LFM3*.gguf", "Granite*.gguf", "Qwen4*.gguf"):
+        hits = sorted(glob.glob(os.path.join(_app_dir(), "models", pat)))
+        if hits:
+            return hits[0]
     import generate
     for d in [os.path.join(generate.AMUSE_MODELS, "llm")]:
         hits = sorted(glob.glob(os.path.join(d, "**", "*.gguf"), recursive=True))
@@ -63,8 +64,9 @@ def available():
     return bool(llama_server_exe() and llm_model())
 
 
-MISSING_HINT = ("แปลในเครื่องต้องมี llama-server ของ Amuse 4.0 + โมเดล "
-                "Qwen3-4B-Instruct-2507-Q4_K_M.gguf ใน models/ ข้างโปรแกรม")
+MISSING_HINT = ("แปลในเครื่องต้องมี llama-server ของ Amuse (4.0+) + โมเดล "
+                "Qwen3-4B-Instruct-2507-Q4_K_M.gguf (หรือ LFM3/Granite/Qwen4 .gguf) "
+                "ใน models/ ข้างโปรแกรม")
 
 
 def clean(text):

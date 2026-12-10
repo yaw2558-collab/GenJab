@@ -50,6 +50,7 @@ AMUSE_SUBDIRS = {
     # ไม่มี "tokenizer" ตัวเล็ก — บน Windows มันซ้อนกับ "Tokenizer" (case-insensitive)
     "tokenizer": ("tokenizers", "Tokenizer"),
     "controlnet": ("controlnet", "ControlNet"),
+    "upscale": ("upscale_models", "Upscale"),
     "components": ("components",),  # มีเฉพาะ Amuse 4.0 (ไม่ใส่ตัวใหญ่ — ซ้อนกันบน Windows)
 }
 
@@ -198,9 +199,9 @@ def main_engine_label():
     return "Amuse (ตัวหลัก)"
 
 
-# โมเดลที่ต้องใช้ sigmas preset เฉพาะ — engine ไหนไม่มี preset นี้ใช้โมเดลนี้ไม่ได้
-# (เช่น sdcli-new บิลด์ 9/11/2026 ไม่มี minimax-h3-image)
-MODEL_NEEDS_SIGMA = {"minimax-h3-image": "minimax-h3-image"}
+# โมเดลที่ต้องใช้ keyword เฉพาะใน --help ของ engine — engine ไหนไม่มีใช้โมเดลนี้ไม่ได้
+# (เช่น sdcli-new บิลด์ 9/11/2026 ไม่มี minimax-h3-image; Ideogram 4.6 ต้องใช้บิลด์ 1218+)
+MODEL_NEEDS_HELP = {"minimax-h3-image": "minimax-h3-image", "ideogram46": "Ideogram"}
 
 _ENGINE_HELP_CACHE = {}
 
@@ -243,14 +244,19 @@ def sd_cli_for(engine=None, model=None):
         if not cli or not os.path.isfile(cli):
             raise FileNotFoundError(
                 f"ไม่พบ sd-cli.exe ของ engine {e} ที่ {cli or '(ไม่ได้ตั้งค่า)'} — {hint}")
-        need = MODEL_NEEDS_SIGMA.get(model or "")
+        need = MODEL_NEEDS_HELP.get(model or "")
         if need and not engine_has(cli, need):
             raise RuntimeError(
                 f"engine {e} ({tag}) ไม่รองรับโมเดล {model} "
-                f"(ไม่มี sigmas preset {need}) — สลับ engine เป็น Amuse หรือใช้บิลด์ที่ใหม่กว่า")
+                f"(ไม่พบ {need} ใน --help) — สลับ engine เป็น Amuse หรือใช้บิลด์ที่ใหม่กว่า")
         return cli
     if not os.path.isfile(SD_CLI):
         raise FileNotFoundError(f"ไม่พบ sd-cli.exe ที่ {SD_CLI} (ต้องลงแอป Amuse ก่อน หรือติดตั้ง GenJab ใหม่)")
+    need = MODEL_NEEDS_HELP.get(model or "")
+    if need and not engine_has(SD_CLI, need):
+        raise RuntimeError(
+            f"engine amuse ไม่รองรับโมเดล {model} "
+            f"(ไม่พบ {need} ใน --help) — อัปเดตแอป Amuse เป็น 4.2+ หรือสลับ engine")
     return SD_CLI
 
 
@@ -609,9 +615,46 @@ def list_sdxl_checkpoints():
             for f in names if f.lower().endswith(".safetensors")}
 
 
+# Quant GGUF ที่ชอบมากที่สุดก่อน — เจอหลายไฟล์เลือกตัวชัดสุด
+GGUF_QUANT_RANK = ("Q8_0", "Q6_K", "Q5_K_M", "Q5_K_S", "Q4_K_M", "Q4_K_S",
+                   "Q3_K_M", "Q2_K")
+
+
+def first_existing(cands):
+    """path ที่มีอยู่จริงอันแรก — ไม่มีเลยคืนสตริงว่าง."""
+    for c in cands:
+        if c and os.path.isfile(c):
+            return c
+    return ""
+
+
+def _gguf_rank(path):
+    """คะแนนไฟล์โมเดล — gguf มาก่อน safetensors, quant ใหญ่ (ชัด) มาก่อน."""
+    up = os.path.basename(path).upper()
+    for i, q in enumerate(GGUF_QUANT_RANK):
+        if q in up:
+            return (0, i, path)
+    if up.endswith(".GGUF"):
+        return (0, len(GGUF_QUANT_RANK), path)
+    return (1, 0, path)
+
+
+def find_model_file(dirs, patterns):
+    """หาไฟล์โมเดลจาก glob patterns ใน dirs — คืนไฟล์ที่ชัดสุด, ไม่มีคืนสตริงว่าง."""
+    hits = []
+    for d in dirs:
+        if not d or not os.path.isdir(d):
+            continue
+        for pat in patterns:
+            hits += glob.glob(os.path.join(d, pat))
+    if not hits:
+        return ""
+    return sorted(hits, key=_gguf_rank)[0]
+
+
 def model_files(name):
     """คืน dict ของไฟล์โมเดล ({m} + ไฟล์เสริม llm/vae/clip_l/clip_g/t5xxl/llm_vision/audio_vae) —
-    รองรับ sd-turbo, sdxl-turbo, sdxl-base, anima-turbo, anima-base, anima-aesthetic, qwen21, qwen21-turbo, iris-3b, iris-turbo, flux2-dev, fibo2-turbo, moss-sft, minimax-h3, minimax-h3-image, wan22-5b, zimage-turbo, ernie-turbo, boogu-turbo."""
+    รองรับ sd-turbo, sdxl-turbo, sdxl-base, anima-turbo, anima-base, anima-aesthetic, qwen21, qwen21-turbo, iris-3b, iris-turbo, flux2-dev, fibo2-turbo, moss-sft, minimax-h3, minimax-h3-image, wan22-5b, zimage-turbo, ernie-turbo, boogu-turbo, ideogram46."""
     if name == "sd-turbo":
         if MODEL and os.path.isfile(MODEL):
             return {"m": MODEL}
@@ -812,6 +855,32 @@ def model_files(name):
             raise FileNotFoundError(
                 f"missing Boogu Image Turbo files: {missing} (load Boogu Image Turbo model in Amuse first)")
         return f
+    if name == "ideogram46":
+        # Ideogram 4.6 dev (Amuse 4.2 / sd.cpp 1218+): diffusion GGUF/safetensors
+        # + Qwen3VL-8B + Flux2 VAE — 12 steps cfg 1 (ตามการ์ด webmp3/Sakura-Ideogram-4.6-dev-GGUF)
+        override = os.environ.get("TEXT2IMAGE_IDEOGRAM46", "")
+        diff = override if override and os.path.isfile(override) else ""
+        if not diff:
+            pats = ("*deogram*4.6*.gguf", "*deogram*46*.gguf",
+                    "*deogram*4.6*.safetensors", "*deogram*46*.safetensors")
+            diff = find_model_file(amuse_subdirs("diffusion") + [LOCAL_MODELS], pats)
+        llm = first_existing(
+            [amuse_path("text_encoder", "Qwen3VL-8B-Instruct-Q8_0.gguf"),
+             os.path.join(LOCAL_MODELS, "Qwen3-VL-8B-Instruct-Q8_0.gguf"),
+             os.path.join(LOCAL_MODELS, "Qwen3-VL-8B-Instruct-Q4_K_M.gguf")])
+        vae = first_existing(
+            [amuse_path("vae", "Flux2", "diffusion_pytorch_model.safetensors"),
+             os.path.join(LOCAL_MODELS, "flux2-vae.safetensors")])
+        f = {"diffusion": diff or amuse_path("diffusion", "Sakura-Ideogram-4.6-dev-Q8_0.gguf"),
+             "llm": llm or amuse_path("text_encoder", "Qwen3VL-8B-Instruct-Q8_0.gguf"),
+             "vae": vae or amuse_path("vae", "Flux2", "diffusion_pytorch_model.safetensors")}
+        missing = [k for k, p in f.items() if not os.path.isfile(p)]
+        if missing:
+            raise FileNotFoundError(
+                f"missing Ideogram 4.6 files: {missing} (load Ideogram 4.6 model in Amuse 4.2+ first, "
+                "or put Sakura-Ideogram-4.6-dev-*.gguf + Qwen3-VL-8B-Instruct-Q8_0.gguf + "
+                "flux2-vae.safetensors in models/  — https://huggingface.co/webmp3/Sakura-Ideogram-4.6-dev-GGUF)")
+        return f
     if name == "minimax-h3":
         # MiniMax-H3 (วิดีโอ): diffusion GGUF + LLM Qwen3VL-32B + video VAE + audio VAE
         # ตรงกับที่ Amuse โหลดในล็อก StableDiffusionCpp (MiniMax H3 AV FLOW mode)
@@ -889,7 +958,7 @@ def model_files(name):
         if not m:
             m = amuse_path("diffusion", anima_models[name][0])
     else:
-        raise ValueError(f"โมเดลไม่รู้จัก: {name} (มี: sd-turbo, sdxl-turbo, sdxl-base, anima-turbo, anima-base, anima-aesthetic, qwen21, qwen21-turbo, iris-3b, iris-turbo, flux2-dev, fibo2-turbo, moss-sft, minimax-h3, minimax-h3-image, wan22-5b, zimage-turbo, ernie-turbo, boogu-turbo)")
+        raise ValueError(f"โมเดลไม่รู้จัก: {name} (มี: sd-turbo, sdxl-turbo, sdxl-base, anima-turbo, anima-base, anima-aesthetic, qwen21, qwen21-turbo, iris-3b, iris-turbo, flux2-dev, fibo2-turbo, moss-sft, minimax-h3, minimax-h3-image, wan22-5b, zimage-turbo, ernie-turbo, boogu-turbo, ideogram46)")
     f = {"m": m,
          "llm": amuse_path("text_encoder", "Qwen3-0.6B-Q8_0.gguf"),
          "vae": amuse_path("vae", "QwenImage",
@@ -1376,7 +1445,7 @@ UPSCALE_HINT = ("โหลด RealESRGAN_x4plus_anime_6B.pth จาก "
 
 
 def list_upscalers():
-    """คืน {ชื่อไฟล์ไม่มีนามสกุล: path} ของโมเดล ESRGAN ใน models/upscale/ + env TEXT2IMAGE_UPSCALER."""
+    """คืน {ชื่อไฟล์ไม่มีนามสกุล: path} ของโมเดล ESRGAN ใน models/upscale/ + โฟลเดอร์ upscale ของ Amuse + env TEXT2IMAGE_UPSCALER."""
     found = {}
     env = os.environ.get("TEXT2IMAGE_UPSCALER", "")
     if env and os.path.isfile(env):
@@ -1388,6 +1457,13 @@ def list_upscalers():
     for f in names:
         if f.lower().endswith(UPSCALE_EXTS):
             found.setdefault(os.path.splitext(f)[0], os.path.join(UPSCALE_DIR, f))
+    for d in amuse_subdirs("upscale"):
+        if not os.path.isdir(d):
+            continue
+        for root, _ds, fs in os.walk(d):
+            for f in sorted(fs):
+                if f.lower().endswith(UPSCALE_EXTS):
+                    found.setdefault(os.path.splitext(f)[0], os.path.join(root, f))
     return found
 
 
@@ -1732,6 +1808,90 @@ def concat_videos(parts, output):
     return out
 
 
+SLIDESHOW_EXTS = (".mp4", ".webm")
+
+
+def slideshow_out_name(first_image):
+    """ชื่อไฟล์สไลด์โชว์จากรูปแรก — <ชื่อ>_slideshow.mp4."""
+    stem = os.path.splitext(os.path.basename(first_image))[0]
+    return f"{stem}_slideshow.mp4"
+
+
+def slideshow(images, output="out/slideshow.mp4", secs_per_image=3.0, size=1024, fps=30,
+              audio=None):
+    """ทำสไลด์โชว์จากรูปหลายใบด้วย ffmpeg คืน path ผลลัพธ์ — รูปต่างขนาดใส่กรอบดำให้ไม่ยืด.
+
+    วิดีโอ .mp4 เข้ารหัส mpeg4 / .webm เข้ารหัส vp9; audio ใส่เสียงประกอบ (วนจนจบภาพ).
+    ไม่มีเสียงก็ได้ — ทำเสร็จกดปุ่มใส่เพลงเพิ่มทีหลังได้."""
+    from PIL import Image
+    images = list(images or [])
+    if not images:
+        raise ValueError("ไม่มีรูปให้ทำสไลด์โชว์")
+    for p in images:
+        if not os.path.isfile(p):
+            raise FileNotFoundError(f"ไม่พบรูปสไลด์โชว์: {p}")
+    try:
+        secs = float(secs_per_image)
+    except (TypeError, ValueError):
+        raise ValueError(f"วินาทีต่อรูปต้องเป็นตัวเลข (ได้ {secs_per_image})")
+    if not 0.5 <= secs <= 30:
+        raise ValueError(f"วินาทีต่อรูปต้องอยู่ 0.5..30 (ได้ {secs_per_image})")
+    try:
+        fps = int(fps)
+    except (TypeError, ValueError):
+        raise ValueError(f"fps ต้องเป็นตัวเลข (ได้ {fps})")
+    if not 1 <= fps <= 60:
+        raise ValueError(f"fps ต้องอยู่ 1..60 (ได้ {fps})")
+    try:
+        size = int(size)
+    except (TypeError, ValueError):
+        raise ValueError(f"ขนาดรูปต้องเป็นตัวเลข (ได้ {size})")
+    if not 256 <= size <= 2048:
+        raise ValueError(f"ขนาดรูปต้องอยู่ 256..2048 (ได้ {size})")
+    ext = os.path.splitext(output)[1].lower()
+    if ext not in SLIDESHOW_EXTS:
+        raise ValueError(f"สไลด์โชว์ต้องลงท้าย {SLIDESHOW_EXTS} (ได้ {output})")
+    if audio and not os.path.isfile(audio):
+        raise FileNotFoundError(f"ไม่พบไฟล์เสียง: {audio}")
+    with Image.open(images[0]) as im:
+        w0, h0 = im.size
+    r = size / max(w0, h0)
+    w, h = max(2, int(w0 * r) // 2 * 2), max(2, int(h0 * r) // 2 * 2)
+    ff = resolve_ffmpeg()
+    out = os.path.abspath(output)
+    od = os.path.dirname(out)
+    if od:
+        os.makedirs(od, exist_ok=True)
+    cmd = [ff, "-y", "-v", "error"]
+    for p in images:
+        cmd += ["-loop", "1", "-t", str(secs), "-i", os.path.abspath(p)]
+    if audio:
+        cmd += ["-stream_loop", "-1", "-i", os.path.abspath(audio)]
+    filt = "".join(
+        f"[{i}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
+        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps={fps}[v{i}];"
+        for i in range(len(images)))
+    if len(images) > 1:
+        filt += "".join(f"[v{i}]" for i in range(len(images)))
+        filt += f"concat=n={len(images)}:v=1:a=0,format=yuv420p[v]"
+    else:
+        filt += "[v0]format=yuv420p[v]"
+    cmd += ["-filter_complex", filt, "-map", "[v]"]
+    if ext == ".mp4":
+        cmd += ["-c:v", "mpeg4", "-q:v", "3"]
+    else:
+        cmd += ["-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0"]
+    if audio:
+        cmd += ["-map", f"{len(images)}:a", "-c:a",
+                "aac" if ext == ".mp4" else "libopus", "-shortest"]
+    cmd += [out]
+    p = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                       creationflags=_popen_flags())
+    if p.returncode != 0 or not os.path.isfile(out):
+        raise RuntimeError(f"ทำสไลด์โชว์ล้มเหลว:\n{(p.stderr or p.stdout)[-800:]}")
+    return out
+
+
 def img2vid_extend(init_path, prompt, target_secs=None, segments=None, model="wan22-5b",
                    size=512, width=None, height=None, frames=None, fps=None, steps=None,
                    guidance=None, seed=None, negative="", sampler="euler", flow_shift=3.0,
@@ -2003,7 +2163,7 @@ def main():
     ap.add_argument("--model", default="sd-turbo",
                     choices=["sd-turbo", "sdxl-turbo", "sdxl-base", "anima-turbo", "anima-base", "anima-aesthetic",
                     "anima-fwaun-v6", "anima-schnitza-v2", "anima-lumia-turbo", "anima-icebergmix-turbo", "anima-lavender",
-                    "qwen21", "qwen21-turbo", "iris-3b", "iris-turbo", "flux2-dev", "fibo2-turbo", "minimax-h3", "minimax-h3-image", "wan22-5b", "zimage-turbo", "llada-turbo", "ernie-turbo", "boogu-turbo"]
+                    "qwen21", "qwen21-turbo", "iris-3b", "iris-turbo", "flux2-dev", "fibo2-turbo", "minimax-h3", "minimax-h3-image", "wan22-5b", "zimage-turbo", "llada-turbo", "ernie-turbo", "boogu-turbo", "ideogram46"]
                     + [CUSTOM_SDXL_PREFIX + s for s in list_sdxl_checkpoints()])
     ap.add_argument("--count", type=int, default=1, help="จำนวนรูป/คลิปต่อครั้ง (รูปโหลดโมเดลครั้งเดียว)")
     ap.add_argument("--backend", default="sd-cli", choices=["sd-cli", "comfy"],

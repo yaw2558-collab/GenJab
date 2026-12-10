@@ -67,4 +67,31 @@ cf = cu.code_flags()
 check("code flags type", isinstance(cf, set) and len(cf) > 10)
 check("own args excluded", "--engine" not in cf and "--backend" not in cf)
 
+# check_free_space: พอผ่าน ไม่พอ raise บอก MB (mock disk_usage ไม่แตะดิสก์จริง)
+import types as _t
+_real_du = cu.shutil.disk_usage
+try:
+    cu.shutil.disk_usage = lambda p: _t.SimpleNamespace(total=100, used=10, free=90)
+    check("space enough", cu.check_free_space("x", 90, "T") == 90)
+    cu.shutil.disk_usage = lambda p: _t.SimpleNamespace(total=100, used=99, free=1)
+    try:
+        cu.check_free_space("x", 90, "T")
+    except RuntimeError as e:
+        check("space short msg", "MB" in str(e))
+    else:
+        raise AssertionError("short space should raise RuntimeError")
+
+    def _boom(p):
+        raise OSError("no disk")
+    cu.shutil.disk_usage = _boom
+    try:
+        cu.check_free_space("x", 1, "T")
+    except RuntimeError as e:
+        check("space check error", "no disk" in str(e))
+    else:
+        raise AssertionError("disk error should raise RuntimeError")
+finally:
+    cu.shutil.disk_usage = _real_du
+check("slack const", cu.DOWNLOAD_SLACK_BYTES == 512 * 1024 * 1024)
+
 print(f"{N} tests OK")

@@ -25,7 +25,7 @@ from generate import (DEFAULT_ENGINE, I2V_MODELS, IP_ADAPTER_MODELS, NO_STYLE, R
                       CONTROL_TYPES, CONTROLNET_HINT, list_controlnets, supports_controlnet,
                       RESTYLE_FPS_CHOICES, STYLE_PRESETS, VIDEO_MODELS, GenerationCancelled,
                       apply_style, available_engines, comfy_i2v, comfy_img2img, comfy_txt2img, fit_video_size, img2img, img2vid, img2vid_extend,
-                      restyle_video,
+                      restyle_video, slideshow, slideshow_out_name,
                       UPSCALE_HINT, list_loras, list_upscalers, lora_compatible, resolve_size, txt2img,
                       txt2img_batch, txt2vid, upscale)
 from mask_editor import MaskEditor, mask_coverage
@@ -332,6 +332,9 @@ class App(ctk.CTk):
         self.music_btn = ctk.CTkButton(topbar, text="ใส่เพลง", font=BODY_FONT, width=80,
                                        command=self.on_add_music)
         self.music_btn.pack(side="right", padx=(0, 8))
+        self.slideshow_btn = ctk.CTkButton(topbar, text="สไลด์โชว์", font=BODY_FONT, width=90,
+                                           command=self.on_slideshow)
+        self.slideshow_btn.pack(side="right", padx=(0, 8))
         ctk.CTkButton(topbar, text="ส่งไป KinoLocal", font=BODY_FONT, width=120,
                       command=self.on_export_kinolocal).pack(side="right", padx=(0, 8))
         self.meshy_btn = ctk.CTkButton(topbar, text="ส่งไปทำ 3D", font=BODY_FONT, width=110,
@@ -1072,6 +1075,62 @@ class App(ctk.CTk):
         self._gen_done()
         self.progress.stop()
 
+    def on_slideshow(self):
+        """ทำสไลด์โชว์จากรูปหลายใบ — เลือกไฟล์หลายรูป ถามวินาทีต่อรูป แล้วทำในเธรดแยก."""
+        if self.btn.cget("state") == "disabled":
+            self.status.configure(text="รองานที่ทำอยู่เสร็จก่อน")
+            return
+        files = filedialog.askopenfilenames(
+            parent=self, title="เลือกรูปทำสไลด์โชว์ (หลายรูปได้)",
+            filetypes=[("รูป", "*.png *.jpg *.jpeg *.webp *.bmp"), ("ทั้งหมด", "*.*")])
+        if not files:
+            return
+        dlg = ctk.CTkInputDialog(title="สไลด์โชว์",
+                                 text=f"{len(files)} รูป\nวินาทีต่อรูป (0.5-30)")
+        secs_txt = (dlg.get_input() or "").strip() or "3"
+        try:
+            secs = float(secs_txt)
+        except ValueError:
+            messagebox.showwarning("เตือน", f"วินาทีต่อรูปต้องเป็นตัวเลข (ได้ {secs_txt})")
+            return
+        if not 0.5 <= secs <= 30:
+            messagebox.showwarning("เตือน", f"วินาทีต่อรูปต้องอยู่ 0.5..30 (ได้ {secs_txt})")
+            return
+        self.btn.configure(state="disabled")
+        self.slideshow_btn.configure(state="disabled")
+        self.cancel_event = threading.Event()
+        self.status.configure(text=f"กำลังทำสไลด์โชว์ {len(files)} รูป...")
+        self.progress.start()
+        threading.Thread(target=self.work_slideshow,
+                         args=(list(files), secs, self.cancel_event), daemon=True).start()
+
+    def work_slideshow(self, images, secs, cancel_event=None):
+        try:
+            out_dir = self.out_dir
+            os.makedirs(out_dir, exist_ok=True)
+            try:
+                size = int(self.size.get())
+            except ValueError:
+                size = 1024
+            out = slideshow(images, output=unique_path(out_dir, slideshow_out_name(images[0])),
+                            secs_per_image=secs, size=size)
+            self.after(0, self.show_slideshow_result, out, len(images), secs)
+        except GenerationCancelled:
+            self.after(0, self.show_cancelled)
+        except Exception as e:  # noqa: BLE001
+            self.after(0, self.show_error, str(e))
+
+    def show_slideshow_result(self, out, n, secs):
+        name = os.path.basename(out)
+        self.current_video = out
+        self.current_img = None
+        self.main_img = None
+        self.canvas.configure(image=None, text=f"สไลด์โชว์เสร็จ\n{name}\nกดใส่เพลงเพิ่มเสียงได้")
+        self.img_name.configure(text=name)
+        self.status.configure(text=f"เสร็จ! {name} ({n} รูป รูปละ {secs:g} วิ)")
+        self._gen_done()
+        self.progress.stop()
+
     def _preview_cb(self, job_event):
         """callback ดูรูประหว่างเจน (เรียกจากเธรดเจน) — ส่งต่อให้เธรด Tk วาด เฉพาะงานที่ยังรันอยู่."""
         def cb(img):
@@ -1104,6 +1163,8 @@ class App(ctk.CTk):
         self.upscale_btn.configure(state="normal")
         if hasattr(self, "music_btn"):
             self.music_btn.configure(state="normal")
+        if hasattr(self, "slideshow_btn"):
+            self.slideshow_btn.configure(state="normal")
         if hasattr(self, "meshy_btn"):
             self.meshy_btn.configure(state="normal")
         self.cancel_event = None

@@ -835,3 +835,12 @@
   (อ่านซอร์สแล้ว detector รู้จักแค่คีย์ `joint_blocks` ของ SD3/Medium ส่วน Large
   ใช้ `transformer_blocks` 38 บล็อก — ต้องรอ upstream เพิ่ม loader; ลบไฟล์รวม 15GB
   ทิ้งแล้ว) — อยากใช้ SD3.5 ให้ใช้ `comfy-sd35-large` ฝั่งเซิร์ฟเวอร์แทน
+
+## Amuse 4.2: Ideogram 4.6 + upscale Amuse + LLM เล็ก + สไลด์โชว์ + เช็คดิสก์ (10 ธ.ค. 2026)
+- Amuse 4.2.0 (9 ธ.ค.): Qwen4/Ideogram 4.6/Slideshow + backend SD.cpp master-1218 (= engine 1218 ที่มีอยู่แล้ว), llama.cpp b13120, audio.cpp v0.9.8 — GenJab หยิบมาใช้ได้ 4 อย่าง (Nucleus Image ไม่มี sd.cpp รองรับ ข้าม)
+- Ideogram 4.6 dev ต่อเข้าเมนูแล้ว (model_files + MODEL_IDS/SIZES/DEFAULTS 12 steps 1024px CFG 1 + เทส files/argv/guard): diffusion หาแบบ glob (Q8 ก่อน) + Qwen3VL-8B + Flux2 VAE, การ์ด engine เช็ก keyword Ideogram ใน --help (Amuse ต้อง 4.2+)
+- list_upscalers สแกนโฟลเดอร์ upscale ของ Amuse ด้วย (recursive, ข้าม .onnx) — Kandinsky ImageSR แบบ safetensors/gguf ใช้ได้ทันทีถ้า Amuse โหลดไว้ + เทส
+- local_llm รับ LFM3/Granite/Qwen4 ใน models/ (Qwen3 ก่อนเหมือนเดิม) + เทสไฟล์ใหม่ test_local_llm.py (15 เคส)
+- สไลด์โชว์: generate.slideshow (ffmpeg concat + scale/pad ไม่ยืด + ใส่เสียงวน) + ปุ่ม GUI บนแถบ + เทส 4 เคส (รวมเจนจริง mp4 ผ่าน)
+- check_updates เช็คพื้นที่ดิสก์ก่อนโหลดบิลด์ (temp: ขนาด+512MB, GenJab: 2x+512MB) + เทส 4 เคส; แถบ chunk วิดีโอมีอยู่แล้วไม่ต้องทำ
+- หมายเหตุ: merge 8c8f2a2 (5 ธ.ค.) ย้อนซอร์สกลับก่อน WIP แต่เก็บเทสใหม่ไว้ → เทสแดง 11 ตัวก่อนงานนี้ (WIP อีกเครื่อง) — งานนี้ไม่แตะ ไว้กู้แยกทีหลัง

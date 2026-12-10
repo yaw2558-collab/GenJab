@@ -3761,6 +3761,344 @@ def test_model_files_llada_turbo():
             generate.AMUSE_MODELS = old
 
 
+def test_find_model_file_prefers_best_quant():
+    import os
+    import tempfile
+    import generate
+    with tempfile.TemporaryDirectory() as td:
+        q4 = os.path.join(td, "Sakura-Ideogram-4.6-dev-Q4_K_M.gguf")
+        q8 = os.path.join(td, "Sakura-Ideogram-4.6-dev-Q8_0.gguf")
+        bf16 = os.path.join(td, "ideogram_4.6_bf16.safetensors")
+        for p in (q4, q8, bf16):
+            open(p, "w").close()
+        pats = ("*deogram*4.6*.gguf", "*deogram*46*.gguf",
+                "*deogram*4.6*.safetensors", "*deogram*46*.safetensors")
+        assert generate.find_model_file([td], pats) == q8
+        os.remove(q8)
+        assert generate.find_model_file([td], pats) == q4
+        os.remove(q4)
+        assert generate.find_model_file([td], pats) == bf16
+        assert generate.find_model_file([td], ("*nomatch*.gguf",)) == ""
+        assert generate.find_model_file([os.path.join(td, "nodir")], pats) == ""
+        assert generate.first_existing(["", os.path.join(td, "nope"), bf16]) == bf16
+        assert generate.first_existing([]) == ""
+
+
+def test_model_files_ideogram46():
+    import os
+    import tempfile
+    import generate
+    from generate import model_files
+    with tempfile.TemporaryDirectory() as td:
+        am = os.path.join(td, "amuse")
+        lm = os.path.join(td, "models")
+        diff = os.path.join(am, "diffusion_models")
+        te = os.path.join(am, "text_encoders")
+        vae = os.path.join(am, "vae", "Flux2")
+        for d in (diff, te, vae, lm):
+            os.makedirs(d)
+        d = os.path.join(diff, "Sakura-Ideogram-4.6-dev-Q4_K_M.gguf")
+        t = os.path.join(te, "Qwen3VL-8B-Instruct-Q8_0.gguf")
+        v = os.path.join(vae, "diffusion_pytorch_model.safetensors")
+        for p in (d, t, v):
+            open(p, "w").close()
+        old_amuse, old_local = generate.AMUSE_MODELS, generate.LOCAL_MODELS
+        old_env = os.environ.get("TEXT2IMAGE_IDEOGRAM46")
+        generate.AMUSE_MODELS, generate.LOCAL_MODELS = am, lm
+        os.environ.pop("TEXT2IMAGE_IDEOGRAM46", None)
+        try:
+            assert model_files("ideogram46") == {"diffusion": d, "llm": t, "vae": v}
+            os.remove(d)
+            os.remove(t)
+            os.remove(v)
+            ld = os.path.join(lm, "ideogram-4.6-dev-Q4_K_M.gguf")
+            lt = os.path.join(lm, "Qwen3-VL-8B-Instruct-Q8_0.gguf")
+            lv = os.path.join(lm, "flux2-vae.safetensors")
+            for p in (ld, lt, lv):
+                open(p, "w").close()
+            assert model_files("ideogram46") == {"diffusion": ld, "llm": lt, "vae": lv}
+            ov = os.path.join(lm, "custom.gguf")
+            open(ov, "w").close()
+            os.environ["TEXT2IMAGE_IDEOGRAM46"] = ov
+            assert model_files("ideogram46")["diffusion"] == ov
+            os.environ.pop("TEXT2IMAGE_IDEOGRAM46", None)
+            os.remove(ld)
+            os.remove(lt)
+            os.remove(lv)
+            try:
+                model_files("ideogram46")
+            except FileNotFoundError as e:
+                assert "diffusion" in str(e) and "llm" in str(e) and "vae" in str(e)
+            else:
+                raise AssertionError("missing ideogram46 should raise FileNotFoundError")
+        finally:
+            generate.AMUSE_MODELS, generate.LOCAL_MODELS = old_amuse, old_local
+            if old_env is None:
+                os.environ.pop("TEXT2IMAGE_IDEOGRAM46", None)
+            else:
+                os.environ["TEXT2IMAGE_IDEOGRAM46"] = old_env
+
+
+def test_txt2img_ideogram46_argv():
+    import os
+    import subprocess
+    import tempfile
+    import types
+    import generate
+    from generate import txt2img
+    from PIL import Image
+    calls = []
+    real_run = subprocess.run
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        out = cmd[cmd.index("-o") + 1]
+        Image.new("RGB", (8, 8)).save(out)
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    with tempfile.TemporaryDirectory() as td:
+        diff = os.path.join(td, "diffusion_models")
+        te = os.path.join(td, "text_encoders")
+        ae = os.path.join(td, "vae", "Flux2")
+        for d in (diff, te, ae):
+            os.makedirs(d)
+        open(os.path.join(diff, "Sakura-Ideogram-4.6-dev-Q8_0.gguf"), "w").close()
+        open(os.path.join(te, "Qwen3VL-8B-Instruct-Q8_0.gguf"), "w").close()
+        open(os.path.join(ae, "diffusion_pytorch_model.safetensors"), "w").close()
+        fake_cli = os.path.join(td, "sd-cli.exe")
+        open(fake_cli, "w").close()
+        old_cli, old_amuse = generate.SD_CLI, generate.AMUSE_MODELS
+        generate.SD_CLI, generate.AMUSE_MODELS = fake_cli, td
+        subprocess.run = fake_run
+        try:
+            txt2img("a cat astronaut", steps=12, guidance=1.0, size=256, seed=7,
+                    model="ideogram46")
+        finally:
+            subprocess.run = real_run
+            generate.SD_CLI, generate.AMUSE_MODELS = old_cli, old_amuse
+    # calls[0] = --help จากการ์ด engine, คำสั่งเจนจริงอยู่ตัวสุดท้าย
+    cmd = calls[-1]
+    assert cmd[cmd.index("--diffusion-model") + 1].endswith(
+        "Sakura-Ideogram-4.6-dev-Q8_0.gguf"), cmd
+    assert cmd[cmd.index("--llm") + 1].endswith("Qwen3VL-8B-Instruct-Q8_0.gguf"), cmd
+    assert cmd[cmd.index("--vae") + 1].endswith("diffusion_pytorch_model.safetensors"), cmd
+    assert cmd[cmd.index("--steps") + 1] == "12", cmd
+    assert cmd[cmd.index("--cfg-scale") + 1] == "1.0", cmd
+
+
+def test_sd_cli_for_ideogram_guard():
+    import os
+    import tempfile
+    import generate
+    with tempfile.TemporaryDirectory() as td:
+        fake = os.path.join(td, "sd-cli.exe")
+        open(fake, "w").close()
+        old_alt = generate.SD_CLI_ALT
+        old_cache = dict(generate._ENGINE_HELP_CACHE)
+        generate.SD_CLI_ALT = fake
+        generate._ENGINE_HELP_CACHE[fake] = "sd-cli without the keyword"
+        try:
+            try:
+                generate.sd_cli_for("alt", "ideogram46")
+            except RuntimeError as e:
+                assert "ideogram46" in str(e)
+            else:
+                raise AssertionError("guard should raise RuntimeError")
+            generate._ENGINE_HELP_CACHE[fake] = "with Ideogram4 CFG support"
+            assert generate.sd_cli_for("alt", "ideogram46") == fake
+            assert generate.sd_cli_for("alt", "sd-turbo") == fake
+        finally:
+            generate.SD_CLI_ALT = old_alt
+            generate._ENGINE_HELP_CACHE.clear()
+            generate._ENGINE_HELP_CACHE.update(old_cache)
+
+
+def test_list_upscalers_amuse_dir():
+    import os
+    import tempfile
+    import generate
+    with tempfile.TemporaryDirectory() as td:
+        amsub = os.path.join(td, "amuse", "upscale_models", "Kandinsky-ImageSR-2x")
+        os.makedirs(amsub)
+        k = os.path.join(amsub, "kandinsky-imagesr-2x.safetensors")
+        open(k, "w").close()
+        open(os.path.join(amsub, "model.onnx"), "w").close()
+        local = os.path.join(td, "upscale")
+        os.makedirs(local)
+        old_amuse, old_dir = generate.AMUSE_MODELS, generate.UPSCALE_DIR
+        old_env = os.environ.get("TEXT2IMAGE_UPSCALER")
+        generate.AMUSE_MODELS, generate.UPSCALE_DIR = os.path.join(td, "amuse"), local
+        os.environ.pop("TEXT2IMAGE_UPSCALER", None)
+        try:
+            assert generate.list_upscalers() == {"kandinsky-imagesr-2x": k}
+            dup = os.path.join(local, "kandinsky-imagesr-2x.pth")
+            open(dup, "w").close()
+            assert generate.list_upscalers()["kandinsky-imagesr-2x"] == dup
+            envf = os.path.join(td, "custom.pth")
+            open(envf, "w").close()
+            os.environ["TEXT2IMAGE_UPSCALER"] = envf
+            assert generate.list_upscalers()["custom"] == envf
+        finally:
+            generate.AMUSE_MODELS, generate.UPSCALE_DIR = old_amuse, old_dir
+            if old_env is None:
+                os.environ.pop("TEXT2IMAGE_UPSCALER", None)
+            else:
+                os.environ["TEXT2IMAGE_UPSCALER"] = old_env
+
+
+def test_slideshow_invalid():
+    import os
+    import tempfile
+    import generate
+    from generate import slideshow
+    from PIL import Image
+    with tempfile.TemporaryDirectory() as td:
+        pic = os.path.join(td, "p.png")
+        Image.new("RGB", (64, 48), (9, 9, 9)).save(pic)
+        out = os.path.join(td, "s.mp4")
+        for bad in ([], None):
+            try:
+                slideshow(bad, output=out)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"{bad} should raise ValueError")
+        for kw in ({"secs_per_image": 0.1}, {"secs_per_image": 99},
+                   {"secs_per_image": "x"}, {"fps": 0}, {"fps": 99},
+                   {"fps": "x"}, {"size": 64}, {"size": 4096}, {"size": "x"}):
+            try:
+                slideshow([pic], output=out, **kw)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"{kw} should raise ValueError")
+        try:
+            slideshow([pic], output=os.path.join(td, "s.avi"))
+        except ValueError as e:
+            assert ".mp4" in str(e) and ".webm" in str(e)
+        else:
+            raise AssertionError("bad ext should raise ValueError")
+        try:
+            slideshow([os.path.join(td, "nope.png")], output=out)
+        except FileNotFoundError:
+            pass
+        else:
+            raise AssertionError("missing image should raise FileNotFoundError")
+        try:
+            slideshow([pic], output=out, audio=os.path.join(td, "nope.wav"))
+        except FileNotFoundError:
+            pass
+        else:
+            raise AssertionError("missing audio should raise FileNotFoundError")
+
+
+def test_slideshow_sends_argv():
+    import os
+    import subprocess
+    import tempfile
+    import types
+    import generate
+    from generate import slideshow
+    from PIL import Image
+    calls = []
+    real_run = subprocess.run
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        open(cmd[-1], "w").close()
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    with tempfile.TemporaryDirectory() as td:
+        pics = []
+        for name, size in (("a.png", (321, 200)), ("b.png", (200, 321))):
+            p = os.path.join(td, name)
+            Image.new("RGB", size, (9, 9, 9)).save(p)
+            pics.append(p)
+        out = os.path.join(td, "s.mp4")
+        old = generate.resolve_ffmpeg
+        generate.resolve_ffmpeg = lambda: os.path.join(td, "ffmpeg.exe")
+        subprocess.run = fake_run
+        try:
+            got = slideshow(pics, output=out, secs_per_image=2.0, size=320, fps=10)
+        finally:
+            subprocess.run = real_run
+            generate.resolve_ffmpeg = old
+    assert got == os.path.abspath(out), got
+    cmd = calls[0]
+    assert cmd.count("-loop") == 2 and cmd.count("-t") == 2, cmd
+    assert cmd[cmd.index("-t") + 1] == "2.0", cmd
+    filt = cmd[cmd.index("-filter_complex") + 1]
+    assert "concat=n=2:v=1:a=0" in filt, filt
+    assert "scale=320:198" in filt, filt  # 321x200 fit 320 + ลงท้ายเลขคู่
+    assert "pad=320:198" in filt and "fps=10" in filt, filt
+    assert cmd[cmd.index("-c:v") + 1] == "mpeg4", cmd
+    assert "-shortest" not in cmd, cmd
+    assert generate.slideshow_out_name(pics[0]) == "a_slideshow.mp4"
+
+
+def test_slideshow_audio_argv_and_webm():
+    import os
+    import subprocess
+    import tempfile
+    import types
+    import generate
+    from generate import slideshow
+    from PIL import Image
+    calls = []
+    real_run = subprocess.run
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        open(cmd[-1], "w").close()
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    with tempfile.TemporaryDirectory() as td:
+        pic = os.path.join(td, "p.png")
+        Image.new("RGB", (64, 48), (9, 9, 9)).save(pic)
+        snd = os.path.join(td, "m.wav")
+        open(snd, "w").close()
+        out = os.path.join(td, "s.webm")
+        old = generate.resolve_ffmpeg
+        generate.resolve_ffmpeg = lambda: os.path.join(td, "ffmpeg.exe")
+        subprocess.run = fake_run
+        try:
+            slideshow([pic], output=out, secs_per_image=1.0, size=256, audio=snd)
+        finally:
+            subprocess.run = real_run
+            generate.resolve_ffmpeg = old
+    cmd = calls[0]
+    assert "-stream_loop" in cmd and "-shortest" in cmd, cmd
+    assert cmd[cmd.index("-c:v") + 1] == "libvpx-vp9", cmd
+    assert cmd[cmd.index("-c:a") + 1] == "libopus", cmd
+    assert "concat=" not in cmd[cmd.index("-filter_complex") + 1], cmd
+
+
+def test_slideshow_mp4_real():
+    import os
+    import subprocess
+    import tempfile
+    import generate
+    from generate import slideshow
+    from PIL import Image
+    try:
+        ff = generate.resolve_ffmpeg()
+    except FileNotFoundError as e:
+        _skip("SKIP slideshow_real (no ffmpeg):", e)
+        return
+    with tempfile.TemporaryDirectory() as td:
+        a = os.path.join(td, "a.png")
+        b = os.path.join(td, "b.png")
+        Image.new("RGB", (64, 48), (200, 40, 40)).save(a)
+        Image.new("RGB", (48, 64), (40, 40, 200)).save(b)
+        out = os.path.join(td, "s.mp4")
+        got = slideshow([a, b], output=out, secs_per_image=0.5, size=256, fps=5)
+        assert os.path.isfile(got) and os.path.getsize(got) > 1000, got
+        probed = subprocess.run([ff, "-hide_banner", "-i", got], capture_output=True,
+                                text=True, errors="replace")
+        assert "Video: mpeg4" in probed.stderr, probed.stderr[-400:]
+        assert "256x192" in probed.stderr, probed.stderr[-400:]
+
+
 if __name__ == "__main__":
     import sys
     # --fast: ข้ามเทสเจนรูปจริง (CI ไม่มี sd-cli/โมเดล)
@@ -3790,6 +4128,10 @@ if __name__ == "__main__":
     test_lora_prompt_and_resolve()
     test_anima_converted_paths()
     test_model_files_llada_turbo()
+    test_find_model_file_prefers_best_quant()
+    test_model_files_ideogram46()
+    test_txt2img_ideogram46_argv()
+    test_sd_cli_for_ideogram_guard()
     test_lora_invalid()
     test_model_files_sdxl_turbo_env_override()
     test_model_files_unknown_model()
@@ -3857,6 +4199,7 @@ if __name__ == "__main__":
     test_img2img_face_sends_argv()
     test_img2img_mask_argv()
     test_upscale_argv_and_failures()
+    test_list_upscalers_amuse_dir()
     test_hires_args()
     test_backend_args()
     test_gpu_mode_helpers()
@@ -3877,6 +4220,10 @@ if __name__ == "__main__":
     test_extract_frame_sends_argv()
     test_concat_videos_invalid()
     test_concat_videos_sends_argv()
+    test_slideshow_invalid()
+    test_slideshow_sends_argv()
+    test_slideshow_audio_argv_and_webm()
+    test_slideshow_mp4_real()
     test_img2vid_extend_invalid_without_sdcli()
     test_img2vid_extend_chains()
     test_concat_mp4_copy_invalid()
