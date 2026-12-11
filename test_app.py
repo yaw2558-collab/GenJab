@@ -1093,6 +1093,67 @@ def test_engine3d_setting():
     assert ns.engine3d_menu.v == "Meshy API (เสีย credits)"
 
 
+def test_video_results_keep_canvas_displayable():
+    """ผลวิดีโอ/เพลง/สไลด์โชว์/restyle/3D ต้องทิ้งจอใหญ่ในสภาพที่โชว์รูปต่อได้ — regression:
+    เคยทำ main_img=None + canvas image=None ทำให้ Tk ลบ pyimage ทิ้งแต่ label ยังชี้ชื่อเดิม
+    แล้ว display ครั้งถัดไปพังด้วย TclError: image "pyimageN" doesn't exist (view_image เงียบ,
+    show_result พังก่อน _gen_done ปุ่มค้าง disabled ต้องปิดแล้วเปิดใหม่)."""
+    import types
+    from PIL import Image
+    from app import App
+
+    class W:
+        def __init__(self, v=""):
+            self.v = v
+            self.cfg = {}
+        def get(self, *a):
+            return self.v
+        def set(self, v):
+            self.v = v
+        def delete(self, *a):
+            self.v = ""
+        def configure(self, **kw):
+            self.cfg.update(kw)
+        def cget(self, k):
+            return self.cfg.get(k)
+        def winfo_width(self):
+            return 560
+        def winfo_height(self):
+            return 560
+        def stop(self):
+            self.cfg["stopped"] = True
+
+    def make_ns():
+        ns = types.SimpleNamespace(
+            canvas=W(), img_name=W(), status=W(), seed=W("7"), progress=W(),
+            btn=W(), cancel_btn=W(), animate_btn=W(), restyle_btn=W(),
+            upscale_btn=W(), music_btn=W(), slideshow_btn=W(), meshy_btn=W(),
+            current_img="OLD", main_img="OLD", current_path=None,
+            current_video=None, cancel_event="EVT", _blank_img=None)
+        ns._gen_done = types.MethodType(App._gen_done, ns)
+        ns.show_canvas_text = types.MethodType(App.show_canvas_text, ns)
+        return ns
+
+    cases = [
+        ("slideshow", lambda ns: App.show_slideshow_result(ns, "out/pic502_slideshow.mp4", 6, 3.0)),
+        ("music", lambda ns: App.show_music_result(ns, "out/pic502_slideshow_music.mp4", 18.0, "lofi")),
+        ("video", lambda ns: App.show_video_result(ns, [("out/v1.webm", 11)], 512, 512, 25)),
+        ("restyle", lambda ns: App.show_restyle_result(ns, "out/r.webm", 5, 40)),
+        ("meshy", lambda ns: App.show_meshy_result(ns, "no/such.glb", 5)),
+    ]
+    for label, run in cases:
+        ns = make_ns()
+        run(ns)
+        assert ns.current_img is None, label  # จอใหญ่ไม่มีรูปค้าง (resize ไม่วาดทับข้อความ)
+        assert ns.main_img is not None, label  # เก็บรูปค้างไว้กัน Tk ลบ pyimage ใต้ label
+        assert ns.canvas.cfg.get("image") is not None, label
+        assert ns.btn.cfg.get("state") == "normal", label
+        # รูปที่เจนใหม่ต้องขึ้นจอต่อได้ทันที ไม่พังแบบที่ต้องรีสตาร์ท
+        App.display(ns, Image.new("RGB", (16, 16)), "new.png")
+        assert ns.canvas.cfg.get("image") is ns.main_img, label
+        assert ns.current_img is not None and ns.img_name.cfg.get("text") == "new.png", label
+
+
 if __name__ == "__main__":
     test_next_path_empty_dir()
     test_next_path_skips_existing()
@@ -1148,4 +1209,5 @@ if __name__ == "__main__":
     test_on_model_change_comfy_keeps_server_lora()
     test_on_model_change_comfy_strips_flux_lora()
     test_engine3d_setting()
+    test_video_results_keep_canvas_displayable()
     print("app logic OK")

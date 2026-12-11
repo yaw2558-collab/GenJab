@@ -51,6 +51,7 @@ class App(ctk.CTk):
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
         self.main_img = None
+        self._blank_img = None  # รูปว่าง 1px ค้างจอตอนโชว์ข้อความ — กัน Tk ลบ pyimage ใต้ label
         self.current_img = None
         self._resize_job = None
         self.thumb_refs = []
@@ -973,10 +974,7 @@ class App(ctk.CTk):
 
     def show_restyle_result(self, path, used_seed, nframes):
         name = os.path.basename(path)
-        self.current_img = None
-        self.main_img = None
-        self.canvas.configure(image=None, text=f"วิดีโอ restyle เสร็จแล้ว\n{name}\nเปิดด้วย player ดูได้เลย")
-        self.img_name.configure(text=name)
+        self.show_canvas_text(f"วิดีโอ restyle เสร็จแล้ว\n{name}\nเปิดด้วย player ดูได้เลย", name)
         self.status.configure(text=f"เสร็จ! {name} {nframes} เฟรม (seed {used_seed})")
         self.seed.delete(0, tk.END)
         self._gen_done()
@@ -1067,10 +1065,7 @@ class App(ctk.CTk):
     def show_music_result(self, out, secs, prompt):
         name = os.path.basename(out)
         self.current_video = out
-        self.current_img = None
-        self.main_img = None
-        self.canvas.configure(image=None, text=f"ใส่เพลงแล้ว\n{name}\nเปิดด้วย player ฟังได้เลย")
-        self.img_name.configure(text=name)
+        self.show_canvas_text(f"ใส่เพลงแล้ว\n{name}\nเปิดด้วย player ฟังได้เลย", name)
         self.status.configure(text=f"เสร็จ! {name} ({secs:.1f} วิ) เพลง: {prompt[:70]}")
         self._gen_done()
         self.progress.stop()
@@ -1123,10 +1118,7 @@ class App(ctk.CTk):
     def show_slideshow_result(self, out, n, secs):
         name = os.path.basename(out)
         self.current_video = out
-        self.current_img = None
-        self.main_img = None
-        self.canvas.configure(image=None, text=f"สไลด์โชว์เสร็จ\n{name}\nกดใส่เพลงเพิ่มเสียงได้")
-        self.img_name.configure(text=name)
+        self.show_canvas_text(f"สไลด์โชว์เสร็จ\n{name}\nกดใส่เพลงเพิ่มเสียงได้", name)
         self.status.configure(text=f"เสร็จ! {name} ({n} รูป รูปละ {secs:g} วิ)")
         self._gen_done()
         self.progress.stop()
@@ -1207,10 +1199,7 @@ class App(ctk.CTk):
         path, used_seed = saved[0]
         self.current_video = saved[-1][0]
         name = os.path.basename(path)
-        self.current_img = None
-        self.main_img = None
-        self.canvas.configure(image=None, text=f"วิดีโอเซฟแล้ว\n{name}\nเปิดด้วย player ดูได้เลย")
-        self.img_name.configure(text=name)
+        self.show_canvas_text(f"วิดีโอเซฟแล้ว\n{name}\nเปิดด้วย player ดูได้เลย", name)
         if len(saved) > 1:
             self.status.configure(
                 text=f"เสร็จ! {len(saved)} คลิป {width}x{height} {frames}f (seed {saved[0][1]}–{saved[-1][1]})")
@@ -1363,6 +1352,20 @@ class App(ctk.CTk):
         self.progress.stop()
         messagebox.showerror("ผิดพลาด", msg[:500])
 
+    def show_canvas_text(self, text, name):
+        """โชว์ข้อความบนจอใหญ่แทนรูป (ผลวิดีโอ/เพลง/สไลด์โชว์/restyle/3D/ลบรูปหมด) —
+        ใช้รูปว่าง 1px ที่สร้างครั้งเดียวค้างไว้แทน image=None เพราะ customtkinter
+        ล้างรูปเก่าออกจาก label ไม่หมด: ถ้าทิ้ง main_img=None Tk จะลบ pyimage ทิ้ง
+        แต่ label ยังชี้ชื่อเดิมอยู่ แล้ว display ครั้งถัดไปจะพังด้วย
+        TclError: image "pyimageN" doesn't exist (ต้องปิดแล้วเปิดใหม่)."""
+        if self._blank_img is None:
+            px = Image.new("RGBA", (1, 1), (0, 0, 0, 0))
+            self._blank_img = ctk.CTkImage(light_image=px, dark_image=px, size=(1, 1))
+        self.current_img = None
+        self.main_img = self._blank_img
+        self.canvas.configure(image=self.main_img, text=text)
+        self.img_name.configure(text=name)
+
     def display(self, img, name):
         self.current_img = img
         cw, ch = self.canvas.winfo_width(), self.canvas.winfo_height()
@@ -1403,9 +1406,7 @@ class App(ctk.CTk):
         if files:
             self.view_image(files[0])
         else:
-            self.canvas.configure(image=None, text="กด \"เจนรูป\" เพื่อเริ่มต้น")
-            self.img_name.configure(text="—")
-            self.current_img = None
+            self.show_canvas_text("กด \"เจนรูป\" เพื่อเริ่มต้น", "—")
 
     def on_export_flow(self):
         if not self.current_path or not os.path.isfile(self.current_path):
@@ -1506,8 +1507,7 @@ class App(ctk.CTk):
 
     def show_meshy_result(self, glb, credits):
         name = os.path.basename(glb)
-        self.canvas.configure(image=None, text="ทำ 3D เสร็จแล้ว\n%s\nเปิดดูในแอป Meshy ได้เลย" % name)
-        self.img_name.configure(text=name)
+        self.show_canvas_text("ทำ 3D เสร็จแล้ว\n%s\nเปิดดูในแอป Meshy ได้เลย" % name, name)
         self.status.configure(text="เสร็จ! %s (~%d credits)" % (name, credits))
         try:
             os.startfile(glb)  # เปิดด้วยแอปที่ผูก .glb ไว้ (Meshy Desktop)
