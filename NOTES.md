@@ -850,3 +850,10 @@
 - ต้นตอ: โฟลว์ผลวิดีโอ (slideshow/ใส่เพลง/เจนวิดีโอ/restyle) ทำ main_img=None + canvas image=None — customtkinter 6 ล้างรูปเก่าออกจาก label ไม่หมด Tk ลบ pyimage ทิ้งแต่ label ยังชี้ชื่อเดิม แล้ว display ครั้งถัดไปพังด้วย TclError: image "pyimageN" doesn't exist (ยืนยันด้วย repro ขับ App จริง)
 - แก้: เมธอดกลาง App.show_canvas_text ใช้รูปว่าง 1px สร้างครั้งเดียวค้างไว้แทน image=None เปลี่ยนครบ 6 จุด (4 โฟลว์วิดีโอ + ลบรูปหมด + ผล Meshy) — ผลพลอยได้: จอโชว์ข้อความสะอาด (รูปเก่าไม่ค้างใต้ข้อความ) + ผล Meshy ไม่โดน resize วาดรูปเก่าทับแล้ว
 - เทส: test_video_results_keep_canvas_displayable ใน test_app.py (5 เคส headless) — ตกก่อนแก้ ผ่านหลังแก้; test_app.py ทั้งชุดเขียว (app logic OK)
+
+## กู้ CI เขียว (11 ธ.ค. 2026)
+- CI แดงตั้งแต่ merge 8c8f2a2 (5 ธ.ค.) ที่เก็บเทส WIP ไว้แต่ย้อนซอร์สกลับ — รอบ 8f59fd0 ตกที่ test_controlnet_args (เทสเรียกชนิด tile แต่ซอร์สมี 4 ชนิด)
+- กู้ซอร์ส WIP กลับ: ขยาย CONTROL_TYPES (normal/segment/tile/repaint) + aliases + control ด้วยวิดีโอ, เติม txt2vid (ref_image/audio) กับ img2vid (audio) ที่เทสต์เรียก, ไฟล์ใหม่ bg_remove.py (ตัดพื้นหลัง BiRefNet) และ test.yml ติดตั้ง numpy/onnxruntime ให้เทสต์ bg_remove
+- ส่วน WIP อื่นที่ติดมาด้วยกัน (auto engine/ROCm DLL/preview หลายแบบ/metadata/backend+โหมดการ์ด/hires-fix) รวมอยู่ในคอมมิตเดียวกันเพราะอยู่ในไฟล์ generate.py เดียวกันและ gate เขียวพร้อมกัน
+- ไม่รวม: งาน local_llm (missing_hint แยกรายของ), run.bat, .gitignore, sdcli-help.txt — ไม่เกี่ยวกับ CI ยังค้างไว้ในเครื่อง
+- gate 3 ชุดเขียว (test_app.py, test_cloud.py 24 tests, test_generate.py --fast)

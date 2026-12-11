@@ -7,6 +7,7 @@ import json
 import math
 import os
 import random
+import re
 import sd_server
 import struct
 import subprocess
@@ -95,6 +96,48 @@ def resolve_sd_cli():
 
 SD_CLI = resolve_sd_cli()
 
+
+# โฟลเดอร์ engine สำรองข้างตัวแอป — ค้นอัตโนมัติจากทุกโฟลเดอร์ sdcli-*/bin/sd-cli.exe
+# ข้างโปรแกรม (เช่น sdcli-1158, sdcli-rocm-1158) — วางบิลด์ใหม่แล้วใช้ได้เลยไม่ต้องแก้โค้ด
+def _sdcli_candidates(want_rocm):
+    """รายชื่อ (ชื่อโฟลเดอร์, path sd-cli.exe) ของสายที่ต้องการ — ใหม่ไปเก่า.
+
+    มีเลขรุ่นต่อท้าย (sdcli-1158) เรียงตามเลขมากไปน้อยก่อน แล้วค่อยที่ไม่มีเลข
+    (sdcli-new/sdcli-rocm) เรียงตาม mtime ใหม่ไปเก่า; ชื่อมี "rocm" หรือ bin มี
+    amdhip64*.dll/rocblas.dll ถือเป็นสาย ROCm."""
+    base = app_dir()
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return []
+    out = []
+    for d in names:
+        if not d.lower().startswith("sdcli-"):
+            continue
+        bindir = os.path.join(base, d, "bin")
+        cli = os.path.join(bindir, "sd-cli.exe")
+        if not os.path.isfile(cli):
+            continue
+        try:
+            bin_files = [f.lower() for f in os.listdir(bindir)]
+        except OSError:
+            bin_files = []
+        is_rocm = ("rocm" in d.lower()
+                   or any(f.startswith("amdhip64") or f == "rocblas.dll" for f in bin_files))
+        if is_rocm != want_rocm:
+            continue
+        m = re.search(r"(\d+)$", d)
+        if m:
+            key = (1, int(m.group(1)), 0.0)
+        else:
+            try:
+                key = (0, 0, os.path.getmtime(cli))
+            except OSError:
+                key = (0, 0, 0.0)
+        out.append((key, d, cli))
+    out.sort(key=lambda t: t[0], reverse=True)
+    return [(d, cli) for _, d, cli in out]
+
 # โฟลเดอร์ engine สำรองข้างตัวแอป — เรียงจากใหม่ไปเก่า (1106 = 15/11/2026, new = 9/11/2026)
 ALT_ENGINE_DIRS = ("sdcli-1106", "sdcli-new")
 
@@ -132,6 +175,39 @@ def resolve_sd_cli_rocm():
 
 
 SD_CLI_ROCM = resolve_sd_cli_rocm()
+
+
+def hip_sdk_bin_dirs():
+    """โฟลเดอร์ bin ของ HIP SDK ที่ลงไว้ ใหม่ไปเก่า (เช่น [.../ROCm/7.2/bin]) —
+    บิลด์ ROCm ตั้งแต่ 1141+ ไม่ได้ห่อ rocblas/hipblas มาด้วยเหมือนบิลด์เก่า ต้องอ่านจากนี่."""
+    base = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "AMD", "ROCm")
+    try:
+        subs = sorted(os.listdir(base), reverse=True)
+    except OSError:
+        return []
+    out = []
+    for s in subs:
+        b = os.path.join(base, s, "bin")
+        if os.path.isfile(os.path.join(b, "rocblas.dll")):
+            out.append(b)
+    return out
+
+
+def ensure_rocm_dll_path():
+    """เติม bin ของ HIP SDK ลง PATH ของโปรเซสนี้ (โปรเซสลูกที่ spawn ต่อได้ใช้ด้วย) —
+    ไม่มี HIP SDK หรือเติมแล้วคืน False/True; เรียกซ้ำได้อย่างปลอดภัย."""
+    bins = hip_sdk_bin_dirs()
+    if not bins:
+        return False
+    path = os.environ.get("PATH", "")
+    have = {p.lower() for p in path.split(os.pathsep) if p}
+    for b in bins:
+        if b.lower() not in have:
+            path = b + os.pathsep + path
+            have.add(b.lower())
+    os.environ["PATH"] = path
+    return True
+
 
 ENGINES = ("amuse", "alt", "rocm")
 
@@ -419,17 +495,65 @@ class GenerationCancelled(Exception):
 
 
 PREVIEW_FLAG = "--preview"
+PREVIEW_METHODS = ("proj", "tae", "vae")
 
 
-def preview_args(cli, td, on_preview):
-    """แฟล็กดูรูประหว่างเจน (latent projection — ไม่ต้องมีไฟล์โมเดลเพิ่ม) คืน (args, (path, callback)).
+def preview_args(cli, td, on_preview, method="proj", noisy=False, interval=1,
+                 files=None):
+    """แฟล็กดูรูประหว่างเจน คืน (args, (path, callback)).
 
-    ไม่ส่ง on_preview มา หรือ engine ไม่รู้จัก --preview คืน ([], None) — เจนปกติไม่ดูรูประหว่างทาง."""
+    method: proj = latent projection (ไม่ต้องมีไฟล์โมเดลเพิ่ม, ค่าเริ่ม),
+    vae = ถอดด้วย VAE จริง (ชัดกว่า ต้องมี vae ใน files),
+    tae = GenJab ยังไม่โหลด taesd (raise พร้อมบอก).
+    noisy = ดูภาพ noisy แทน denoised (ต้อง engine รุ่นใหม่).
+    ไม่ส่ง on_preview มา หรือ engine ไม่รู้จัก --preview คืน ([], None)."""
     if on_preview is None or not engine_has(cli, PREVIEW_FLAG):
         return [], None
+    if method not in PREVIEW_METHODS:
+        raise ValueError(f"วิธี preview ไม่รู้จัก: {method} (มี: {', '.join(PREVIEW_METHODS)})")
+    if method == "tae":
+        raise FileNotFoundError(
+            "preview แบบ tae ต้องมีโมเดล Tiny AutoEncoder — GenJab ยังไม่โหลด taesd "
+            "(ใช้ proj หรือ vae ไปก่อน)")
+    if method == "vae" and (not files or "vae" not in files):
+        raise FileNotFoundError("preview แบบ vae ต้องใช้โมเดลที่มี VAE")
+    try:
+        interval = int(interval)
+    except (TypeError, ValueError):
+        raise ValueError(f"preview interval ต้องเป็นจำนวนเต็ม (ได้ {interval})")
+    if interval < 0:
+        raise ValueError(f"preview interval ต้อง >= 0 (ได้ {interval})")
     path = os.path.join(td, "preview.png")
-    return (["--preview", "proj", "--preview-path", path, "--preview-interval", "1"],
-            (path, on_preview))
+    args = ["--preview", method, "--preview-path", path,
+            "--preview-interval", str(interval)]
+    if noisy and engine_has(cli, "--preview-noisy"):
+        args += ["--preview-noisy"]
+    return args, (path, on_preview)
+
+
+def read_image_metadata(src_path, engine=None, model=None, output_format="json"):
+    """อ่าน prompt/ค่าที่ฝังในรูป (sd-cli -M metadata) คืน dict (json) หรือ str (text).
+
+    ใช้ดูว่ารูปจาก Amuse/GenJab เจนด้วย prompt อะไร — ไฟล์ไม่มีข้อมูลคืน {} / สตริงว่าง."""
+    if not src_path or not os.path.isfile(str(src_path)):
+        raise FileNotFoundError(f"ไม่พบรูปที่จะอ่านข้อมูล: {src_path}")
+    if output_format not in ("json", "text"):
+        raise ValueError(f"รูปแบบ metadata ไม่รู้จัก: {output_format} (มี: json, text)")
+    cli = sd_cli_for(engine, model)
+    if not engine_has(cli, "metadata"):
+        raise RuntimeError(f"engine {path_tag(cli)} ไม่รองรับ -M metadata — ใช้ engine Amuse 4.0")
+    cmd = [cli, "-M", "metadata", "--image", os.path.abspath(str(src_path)),
+           "--metadata-format", output_format]
+    p = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                       creationflags=_popen_flags(), timeout=60)
+    if p.returncode != 0:
+        raise RuntimeError(f"อ่าน metadata ล้มเหลว:\n{(p.stderr or p.stdout)[-500:]}")
+    if output_format == "text":
+        return p.stdout or ""
+    try:
+        return json.loads(p.stdout) if p.stdout.strip() else {}
+    except ValueError:
+        return {"_raw": p.stdout}
 
 
 def _poll_preview(watch, last):
@@ -596,6 +720,120 @@ def _extra_args(files):
         if key in files:
             args += [flag, files[key]]
     return args
+
+
+# ตัวเลือก backend/CPU-RAM/cache ของ sd-cli ผ่าน env (ว่าง = ไม่ส่ง — ใช้ค่าตั้งต้น engine)
+# ตัวอย่างเครื่อง 2 การ์ด: GENJAB_BACKEND="diffusion=vulkan0,te=vulkan1" หรือ "cpu",
+# GENJAB_MAX_VRAM="vulkan0=12" / "6", GENJAB_CACHE_MODE="easycache",
+# GENJAB_CACHE_OPTION="threshold=0.25", GENJAB_THREADS="8", GENJAB_AUTO_FIT="off",
+# GENJAB_OFFLOAD_CPU="1" — ส่งเฉพาะแฟล็กที่ engine รู้จัก (เช็คจาก --help)
+_AUTO_BACKEND_CACHE = {}
+
+
+def _auto_backend(cli):
+    """ค่า --backend อัตโนมัติ: เจอการ์ด Vulkan 2 ใบขึ้นไป แยก diffusion/vulkan0 + te/vulkan1.
+
+    เจอใบเดียวหรือไม่แน่ใจคืน "" (ใช้ค่าเริ่ม engine = การ์ดเดียว) — จำผลราย engine."""
+    if cli in _AUTO_BACKEND_CACHE:
+        return _AUTO_BACKEND_CACHE[cli]
+    value = ""
+    try:
+        p = subprocess.run([cli, "--list-devices"], capture_output=True, text=True,
+                           errors="replace", timeout=60,
+                           creationflags=_popen_flags())
+        names = (p.stdout or "") + "\n" + (p.stderr or "")
+        if "Vulkan1" in names:
+            value = "diffusion=vulkan0,te=vulkan1"
+    except (OSError, ValueError, subprocess.SubprocessError):
+        value = ""
+    _AUTO_BACKEND_CACHE[cli] = value
+    return value
+
+
+def backend_args(cli=None):
+    """argv backend/dispatch ของ sd-cli — env GENJAB_BACKEND ก่อน, ไม่ตั้งใช้ค่าอัตโนมัติ.
+
+    ไม่ตั้ง env = auto (2 ใบแยก diffusion/te, ใบเดียวใช้ค่าเริ่ม engine);
+    ตั้ง env ว่าง = บังคับการ์ดเดียว. cli = path engine (ตรวจ --help ก่อนส่งแฟล็กใหม่)."""
+    out = []
+
+    def _has(flag):
+        return cli is None or engine_has(cli, flag)
+
+    if "GENJAB_BACKEND" in os.environ:
+        be = os.environ["GENJAB_BACKEND"].strip()
+    elif cli is not None and _has("--backend"):
+        be = _auto_backend(cli)
+    else:
+        be = ""
+    if be and _has("--backend"):
+        out += ["--backend", be]
+    params = os.environ.get("GENJAB_PARAMS_BACKEND", "").strip()
+    if params and _has("--params-backend"):
+        out += ["--params-backend", params]
+    split = os.environ.get("GENJAB_SPLIT_MODE", "").strip()
+    if split and _has("--split-mode"):
+        out += ["--split-mode", split]
+    rpc = os.environ.get("GENJAB_RPC_SERVERS", "").strip()
+    if rpc and _has("--rpc-servers"):
+        out += ["--rpc-servers", rpc]
+    vram = os.environ.get("GENJAB_MAX_VRAM", "").strip()
+    if vram and _has("--max-vram"):
+        out += ["--max-vram", vram]
+    cache = os.environ.get("GENJAB_CACHE_MODE", "").strip()
+    if cache and _has("--cache-mode"):
+        out += ["--cache-mode", cache]
+        opt = os.environ.get("GENJAB_CACHE_OPTION", "").strip()
+        if opt and _has("--cache-option"):
+            out += ["--cache-option", opt]
+    try:
+        threads = int(os.environ.get("GENJAB_THREADS", "") or 0)
+    except ValueError:
+        threads = 0
+    if threads > 0 and _has("--threads"):
+        out += ["--threads", str(threads)]
+    fit = os.environ.get("GENJAB_AUTO_FIT", "").strip().lower()
+    if fit in ("on", "off") and _has("--auto-fit"):
+        out += ["--auto-fit", fit]
+    if os.environ.get("GENJAB_OFFLOAD_CPU", "").strip().lower() in ("1", "true", "yes", "on"):
+        out += ["--offload-to-cpu"]
+    return out
+
+
+# โหมดการ์ดจอ — ปุ่มใน GUI / --gpu ใน CLI สั่งผ่าน env GENJAB_BACKEND อีกที
+GPU_MODES = ("auto", "single", "dual")
+GPU_MODE_LABELS = {"auto": "Auto (ตามเครื่อง)",
+                   "single": "การ์ดใบเดียว",
+                   "dual": "2 ใบ (แยก diffusion/te)"}
+GPU_DUAL_BACKEND = "diffusion=vulkan0,te=vulkan1"
+
+
+def gpu_label(mode):
+    """ป้ายปุ่มของโหมดการ์ด — โหมดผิดคืนป้ายของ auto."""
+    return GPU_MODE_LABELS.get(mode, GPU_MODE_LABELS["auto"])
+
+
+def gpu_id(label):
+    """id โหมดการ์ดจากป้ายปุ่ม — ป้ายผิดคืน auto."""
+    for k, v in GPU_MODE_LABELS.items():
+        if v == label:
+            return k
+    return "auto"
+
+
+def apply_gpu_mode(mode):
+    """ใช้โหมดการ์ดจอทันที (ผ่าน env ให้ backend_args อ่านตอนเจนครั้งถัดไป).
+
+    auto = ลบ env (detect เอง 2 ใบแยกให้), single = บังคับใบเดียว, dual = บังคับแยก 2 ใบ."""
+    if mode not in GPU_MODES:
+        raise ValueError(f"โหมดการ์ดจอไม่รู้จัก: {mode} (มี: {', '.join(GPU_MODES)})")
+    if mode == "auto":
+        os.environ.pop("GENJAB_BACKEND", None)
+    elif mode == "single":
+        os.environ["GENJAB_BACKEND"] = ""
+    else:
+        os.environ["GENJAB_BACKEND"] = GPU_DUAL_BACKEND
+    return mode
 
 
 # argv เสริมรายโมเดล — เติมท้ายคำสั่ง sd-cli เสมอ (เช่น โมเดลใหญ่เกิน VRAM ต้องรันบน CPU)
@@ -1230,12 +1468,18 @@ IP_ADAPTER_MODELS = ("sdxl-turbo", "sdxl-base")
 def supports_ip_adapter(model):
     """คงหน้าเดิม (IP-Adapter SDXL) ใช้ได้กับ SDXL ทุกตัว รวมตัวที่วางเองใน models/sdxl/."""
     return model in IP_ADAPTER_MODELS or model_family(model) == "sdxl"
-# ---------- ControlNet (คุมโครงรูปจากรูปอ้างอิง — SDXL) ----------
+# ---------- ControlNet (คุมโครงรูปจากรูป/วิดีโออ้างอิง — SDXL) ----------
 CONTROLNET_DIR = os.path.join(LOCAL_MODELS, "controlnet")
 CONTROLNET_EXTS = (".safetensors", ".gguf")
+# ชนิดหลัก (โชว์ใน GUI) — ตรงกับ --control-type ของ sd-cli (Amuse 4.0):
 # canny = เส้นขอบจากรูปถ่าย (sd-cli ทำให้เอง), scribble = ภาพวาดเส้นของเรา,
-# depth/openpose = ใส่แผนที่ความลึก/โครงท่าทางที่ทำมาแล้ว
-CONTROL_TYPES = ("canny", "scribble", "depth", "openpose")
+# depth/openpose/normal/segment = แผนที่ความลึก/ท่าทาง/นอร์มอล/ส่วนวัตถุที่ทำมาแล้ว,
+# tile = เพิ่มรายละเอียดคงโครงเดิม, repaint = วาดใหม่คงโครง (Union ProMax เท่านั้น)
+CONTROL_TYPES = ("canny", "scribble", "depth", "openpose",
+                 "normal", "segment", "tile", "repaint")
+# ชื่อย่อที่ sd-cli รับแทนชนิดหลัก (ส่งต่อตามตัวอักษร ไม่แปลง)
+CONTROL_TYPE_ALIASES = ("hed", "softedge", "pidi", "ted", "lineart",
+                        "anime_lineart", "mlsd", "seg", "inpaint", "outpaint")
 CONTROLNET_HINT = ("โหลด ControlNet Union SDXL (xinsir/controlnet-union-sdxl-1.0 ไฟล์ "
                    "diffusion_pytorch_model_promax.safetensors ~2.5GB) มาไว้ใน models/controlnet/ "
                    "ข้างโปรแกรม (หรือโฟลเดอร์ controlnet ของ Amuse)")
@@ -1274,20 +1518,28 @@ def resolve_controlnet(name=None):
 
 
 def control_args(cli, model, control, w, h, td):
-    """argv ของ ControlNet จาก dict control = {image, type, strength, net?} — None คืน [].
+    """argv ของ ControlNet จาก dict control — None คืน [].
 
-    ย่อรูปอ้างอิงให้เท่าขนาดเจน (ทุก engine ใช้ได้), canny ให้ sd-cli ทำ ถ้า engine ไม่มี
-    --image-preprocess ใช้ PIL หาขอบแทน."""
+    control = {image?, video?, type, strength, net?} — image = รูปอ้างอิง
+    (ย่อให้เท่าขนาดเจน, canny ให้ sd-cli ทำ ถ้า engine ไม่มี --image-preprocess
+    ใช้ PIL หาขอบแทน), video = ไฟล์/โฟลเดอร์วิดีโอ (ส่งตรงให้ sd-cli แซมปลิงเอง
+    — ห้ามระบุพร้อม image)."""
     if not control:
         return []
     from PIL import Image, ImageFilter, ImageOps
     if not supports_controlnet(model):
         raise ValueError(f"ControlNet ใช้ได้กับโมเดล SDXL เท่านั้น (ได้ {model})")
     img = control.get("image")
-    if not img or not os.path.isfile(img):
+    vid = control.get("video")
+    if img and vid:
+        raise ValueError("ControlNet ระบุได้แค่ image หรือ video อย่างใดอย่างหนึ่ง")
+    if vid:
+        if not os.path.exists(vid):
+            raise FileNotFoundError(f"ไม่พบวิดีโอควบคุม (ControlNet): {vid}")
+    elif not img or not os.path.isfile(img):
         raise FileNotFoundError(f"ไม่พบรูปควบคุม (ControlNet): {img}")
     ctype = control.get("type", "canny")
-    if ctype not in CONTROL_TYPES:
+    if ctype not in CONTROL_TYPES + CONTROL_TYPE_ALIASES:
         raise ValueError(f"ชนิด ControlNet ไม่รู้จัก: {ctype} (มี: {', '.join(CONTROL_TYPES)})")
     try:
         cs = float(control.get("strength", 0.9))
@@ -1296,6 +1548,10 @@ def control_args(cli, model, control, w, h, td):
     if not 0 < cs <= 2:
         raise ValueError(f"ความแรง ControlNet ต้องอยู่ระหว่าง 0..2 (ได้ {cs})")
     net = resolve_controlnet(control.get("net"))
+    base = ["--control-net", net, "--control-type", ctype,
+            "--control-strength", f"{cs:g}"]
+    if vid:
+        return base + ["--control-video", os.path.abspath(str(vid))]
     out = os.path.join(td, "control.png")
     with Image.open(img) as im:
         ref = ImageOps.fit(im.convert("RGB"), (int(w), int(h)), Image.LANCZOS)
@@ -1307,8 +1563,7 @@ def control_args(cli, model, control, w, h, td):
             ref = ref.convert("L").filter(ImageFilter.FIND_EDGES).point(
                 lambda v: 255 if v > 40 else 0).convert("RGB")
     ref.save(out)
-    return (["--control-net", net, "--control-image", out, "--control-type", ctype,
-             "--control-strength", f"{cs:g}"] + pre)
+    return base + ["--control-image", out] + pre
 
 
 IP_ADAPTER_FILE = "ip-adapter-plus_sdxl_vit-h.safetensors"
@@ -1444,6 +1699,22 @@ UPSCALE_HINT = ("โหลด RealESRGAN_x4plus_anime_6B.pth จาก "
                 "มาไว้ในโฟลเดอร์ models/upscale/ — ไฟล์ .onnx ของ Amuse ใช้กับ sd-cli ไม่ได้")
 
 
+def _upscaler_search_dirs():
+    """โฟลเดอร์ที่ค้นหาโมเดลขยายรูป — models/upscale/, โฟลเดอร์ Amuse, env."""
+    dirs = [UPSCALE_DIR]
+    for sub in ("upscale_models", "upscale"):
+        for base in (AMUSE_MODELS, os.path.join(AMUSE_MODELS, "Models")):
+            cand = base if sub == "" else os.path.join(base, sub)
+            if os.path.isdir(cand) and cand not in dirs:
+                dirs.append(cand)
+    try:
+        dirs += [p for p in os.environ.get("GENJAB_HIRES_UPSCALERS_DIR", "").split(os.pathsep)
+                 if p and os.path.isdir(p)]
+    except OSError:
+        pass
+    return dirs
+
+
 def list_upscalers():
     """คืน {ชื่อไฟล์ไม่มีนามสกุล: path} ของโมเดล ESRGAN ใน models/upscale/ + โฟลเดอร์ upscale ของ Amuse + env TEXT2IMAGE_UPSCALER."""
     found = {}
@@ -1465,6 +1736,75 @@ def list_upscalers():
                 if f.lower().endswith(UPSCALE_EXTS):
                     found.setdefault(os.path.splitext(f)[0], os.path.join(root, f))
     return found
+
+
+# hires-fix ในตัวของ sd-cli (Amuse 4.0) — ไม่ต้องมีไฟล์โมเดลเพิ่มถ้าใช้ตัวบิลต์อิน
+HIRES_BUILTINS = ("Lanczos", "Nearest", "Latent", "Latent (nearest)",
+                  "Latent (nearest-exact)", "Latent (antialiased)",
+                  "Latent (bicubic)", "Latent (bicubic antialiased)")
+
+
+def hires_args(hires=False, hires_upscaler="Latent", hires_scale=2.0,
+               hires_steps=None, hires_strength=0.7, hires_width=0,
+               hires_height=0, hires_upscaler_dir=""):
+    """argv hires-fix รอบสอง — hires=False คืน [] (ไม่ตรวจอะไรเลย).
+
+    hires_upscaler = ชื่อบิลต์อิน (Latent ใช้ได้เลยไม่ต้องมีไฟล์) หรือชื่อ/path
+    โมเดลในโฟลเดอร์ upscale (ส่ง --hires-upscalers-dir ให้เอง)."""
+    if not hires:
+        return []
+    up = hires_upscaler or "Latent"
+    try:
+        scale = float(hires_scale)
+    except (TypeError, ValueError):
+        raise ValueError(f"hires_scale ต้องเป็นตัวเลข > 0 (ได้ {hires_scale})")
+    if scale <= 0:
+        raise ValueError(f"hires_scale ต้อง > 0 (ได้ {hires_scale})")
+    try:
+        strength = float(hires_strength)
+    except (TypeError, ValueError):
+        raise ValueError(f"hires_strength ต้องเป็นตัวเลข 0..1 (ได้ {hires_strength})")
+    if not 0 <= strength <= 1:
+        raise ValueError(f"hires_strength ต้องอยู่ 0..1 (ได้ {hires_strength})")
+    try:
+        hw, hh = int(hires_width or 0), int(hires_height or 0)
+    except (TypeError, ValueError):
+        raise ValueError(f"hires_width/height ต้องเป็นจำนวนเต็ม (ได้ {hires_width}x{hires_height})")
+    if hw < 0 or hh < 0:
+        raise ValueError(f"hires_width/height ต้อง >= 0 (ได้ {hw}x{hh})")
+    args = ["--hires", "--hires-upscaler", up]
+    if up in HIRES_BUILTINS:
+        if hires_upscaler_dir and os.path.isdir(str(hires_upscaler_dir)):
+            args += ["--hires-upscalers-dir", os.path.abspath(str(hires_upscaler_dir))]
+    else:
+        model_path = ""
+        if os.path.isfile(str(up)):
+            model_path = os.path.abspath(str(up))
+        else:
+            for d in _upscaler_search_dirs():
+                cand = os.path.join(d, up)
+                if os.path.isfile(cand):
+                    model_path = cand
+                    break
+                hits = sorted(glob.glob(os.path.join(d, up + ".*")))
+                hits = [h for h in hits if h.lower().endswith(UPSCALE_EXTS)]
+                if hits:
+                    model_path = hits[0]
+                    break
+        if not model_path:
+            raise FileNotFoundError(
+                f"ไม่พบ hires upscaler '{up}' — ใช้บิลต์อิน {HIRES_BUILTINS} "
+                "หรือวางโมเดลใน models/upscale/")
+        args += ["--hires-upscalers-dir", os.path.dirname(model_path),
+                 "--hires-upscaler", os.path.splitext(os.path.basename(model_path))[0]]
+    if hw and hh:
+        args += ["--hires-width", str(hw), "--hires-height", str(hh)]
+    else:
+        args += ["--hires-scale", str(scale)]
+    args += ["--hires-denoising-strength", str(strength)]
+    if hires_steps is not None:
+        args += ["--hires-steps", str(int(hires_steps))]
+    return args
 
 
 def upscale(src_path, upscaler=None, repeats=1, cancel_event=None, engine=None):
@@ -1517,12 +1857,20 @@ COMFY_VIDEO_EXTS = (".mp4",)
 
 def txt2vid(prompt, model, width=None, height=None, frames=None, fps=None,
             steps=None, guidance=None, seed=None, negative="", output="out/vid.webm",
-            cancel_event=None, engine=None):
+            ref_image=None, audio=None, cancel_event=None, engine=None):
     """เจนวิดีโอจากข้อความด้วย sd-cli `-M vid_gen` คืน (path ไฟล์วิดีโอ, seed ที่ใช้จริง).
 
-    ค่าไหนไม่ส่งมาใช้ VIDEO_DEFAULTS ของโมเดลนั้น (ตรงกับที่ Amuse ใช้)."""
+    ค่าไหนไม่ส่งมาใช้ VIDEO_DEFAULTS ของโมเดลนั้น (ตรงกับที่ Amuse ใช้);
+    ref_image = รูปอ้างอิงตัวละคร/ฉาก (ไฟล์เดียวหรือลิสต์ → ส่ง `-r` ทีละรูป),
+    audio = ไฟล์เสียงขับการเคลื่อนไหว (`--audio`)."""
     if model not in VIDEO_MODELS:
         raise ValueError(f"โมเดลวิดีโอไม่รู้จัก: {model} (มี: {', '.join(VIDEO_MODELS)})")
+    refs = [ref_image] if isinstance(ref_image, str) else list(ref_image or [])
+    for r in refs:
+        if not r or not os.path.isfile(r):
+            raise FileNotFoundError(f"ไม่พบรูปอ้างอิง: {r}")
+    if audio and not os.path.isfile(audio):
+        raise FileNotFoundError(f"ไม่พบไฟล์เสียง: {audio}")
     d = VIDEO_DEFAULTS[model]
     width = d["width"] if width is None else int(width)
     height = d["height"] if height is None else int(height)
@@ -1562,6 +1910,10 @@ def txt2vid(prompt, model, width=None, height=None, frames=None, fps=None,
         cmd += ["--vae", files["vae"]]
     if "audio_vae" in files:
         cmd += ["--audio-vae", files["audio_vae"]]
+    for r in refs:
+        cmd += ["-r", os.path.abspath(r)]
+    if audio:
+        cmd += ["--audio", os.path.abspath(audio)]
     p = _run(cmd, cancel_event)
     if p.returncode != 0 or not os.path.isfile(out):
         raise RuntimeError(f"sd-cli ล้มเหลว:\n{(p.stderr or p.stdout)[-800:]}")
@@ -1592,15 +1944,18 @@ def fit_video_size(w, h, long_side=512):
 
 def img2vid(init_path, prompt, model="wan22-5b", size=512, width=None, height=None,
             frames=None, fps=None, steps=None, guidance=None, seed=None, negative="",
-            sampler="euler", flow_shift=3.0, output="out/vid.webm", cancel_event=None, engine=None):
+            sampler="euler", flow_shift=3.0, output="out/vid.webm", audio=None,
+            cancel_event=None, engine=None):
     """ทำภาพนิ่งให้ขยับ (`-M vid_gen` + `-i`) คืน (path ไฟล์วิดีโอ, seed ที่ใช้จริง).
 
-    ค่าไหนไม่ส่งมาใช้ I2V_DEFAULTS ของโมเดลนั้น."""
+    ค่าไหนไม่ส่งมาใช้ I2V_DEFAULTS ของโมเดลนั้น; audio = ไฟล์เสียงขับการเคลื่อนไหว (`--audio`)."""
     from PIL import Image
     if model not in I2V_MODELS:
         raise ValueError(f"โมเดลนี้ทำภาพขยับไม่ได้: {model} (ได้: {', '.join(I2V_MODELS)})")
     if not init_path or not os.path.isfile(init_path):
         raise FileNotFoundError(f"ไม่พบรูปต้นฉบับ: {init_path}")
+    if audio and not os.path.isfile(audio):
+        raise FileNotFoundError(f"ไม่พบไฟล์เสียง: {audio}")
     d = I2V_DEFAULTS[model]
     frames = d["frames"] if frames is None else int(frames)
     fps = d["fps"] if fps is None else int(fps)
@@ -1640,6 +1995,8 @@ def img2vid(init_path, prompt, model="wan22-5b", size=512, width=None, height=No
            "--seed", str(seed)]
     if negative:
         cmd += ["-n", negative]
+    if audio:
+        cmd += ["--audio", os.path.abspath(audio)]
     cmd += _extra_args(files) + MODEL_EXTRA_ARGS.get(model, [])
     p = _run(cmd, cancel_event)
     if p.returncode != 0 or not os.path.isfile(out):
