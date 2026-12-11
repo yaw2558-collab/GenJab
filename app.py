@@ -63,9 +63,15 @@ class App(ctk.CTk):
         self.switch_requested = False  # launcher (genjab.py) อ่านหลังปิดหน้าต่าง
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
-        # ---- ซ้าย: แผงควบคุม ----
-        side = ctk.CTkScrollableFrame(self, width=300, corner_radius=0)
-        side.grid(row=0, column=0, sticky="ns")
+        # ---- ซ้าย: แผงควบคุม (2 แท็บ: เจนรูป + ตั้งค่า) ----
+        tabs = ctk.CTkTabview(self, width=320, corner_radius=0)
+        tabs.grid(row=0, column=0, sticky="ns")
+        tabs.add("เจนรูป")
+        tabs.add("ตั้งค่า")
+        side = ctk.CTkScrollableFrame(tabs.tab("เจนรูป"), width=300, corner_radius=0)
+        side.pack(fill="both", expand=True)
+        setup = ctk.CTkScrollableFrame(tabs.tab("ตั้งค่า"), width=300, corner_radius=0)
+        setup.pack(fill="both", expand=True)
 
 
         ctk.CTkLabel(side, text="เจนจ๊าบ", font=TITLE_FONT, text_color=ACCENT).pack(anchor="w", padx=16, pady=(14, 0))
@@ -88,8 +94,8 @@ class App(ctk.CTk):
         self.translate_local.pack(anchor="w", padx=16, pady=(0, 8))
         self.prompt.insert("1.0", DEFAULT_PROMPT)
 
-        # แผง ControlNet (โหมดเจนรูป) — คุมโครงรูปจากรูปอ้างอิง, _apply_mode โชว์/ซ่อน
-        self.control_frame = ctk.CTkFrame(side, fg_color="transparent")
+        # แผง ControlNet (โหมดเจนรูป, อยู่แท็บตั้งค่า) — คุมโครงรูปจากรูปอ้างอิง, _apply_mode โชว์/ซ่อน
+        self.control_frame = ctk.CTkFrame(setup, fg_color="transparent")
         ctk.CTkLabel(self.control_frame, text="คุมโครงด้วยรูป (ControlNet · SDXL)", font=HEAD_FONT).pack(anchor="w")
         ctl_row = ctk.CTkFrame(self.control_frame, fg_color="transparent")
         ctl_row.pack(fill="x", pady=(0, 4))
@@ -178,104 +184,104 @@ class App(ctk.CTk):
                                          command=self.on_restyle)
         self.restyle_btn.pack(fill="x", pady=(0, 6))
 
-        ctk.CTkLabel(side, text="Negative (ดัน CFG > 1 ถึงมีผล)", font=HEAD_FONT).pack(anchor="w", padx=16)
-        self.negative = ctk.CTkTextbox(side, height=44, font=BODY_FONT)
+        ctk.CTkLabel(setup, text="Negative (ดัน CFG > 1 ถึงมีผล)", font=HEAD_FONT).pack(anchor="w", padx=16)
+        self.negative = ctk.CTkTextbox(setup, height=44, font=BODY_FONT)
         self.negative.pack(fill="x", padx=16, pady=(0, 8))
 
-        ctk.CTkLabel(side, text="โมเดล", font=HEAD_FONT).pack(anchor="w", padx=16)
-        self.model = ctk.CTkOptionMenu(side, values=list(MODEL_IDS), command=self.on_model_change,
+        ctk.CTkLabel(setup, text="โมเดล", font=HEAD_FONT).pack(anchor="w", padx=16)
+        self.model = ctk.CTkOptionMenu(setup, values=list(MODEL_IDS), command=self.on_model_change,
                                        font=BODY_FONT, width=268)
         self.model.pack(padx=16, pady=(0, 8))
 
-        ctk.CTkLabel(side, text="Engine (sd-cli)", font=HEAD_FONT).pack(anchor="w", padx=16)
+        ctk.CTkLabel(setup, text="Engine (sd-cli)", font=HEAD_FONT).pack(anchor="w", padx=16)
         self._engine_labels = [engine_label(e) for e in available_engines()]
-        self.engine = ctk.CTkOptionMenu(side, values=self._engine_labels,
+        self.engine = ctk.CTkOptionMenu(setup, values=self._engine_labels,
                                         font=BODY_FONT, width=268)
         self.engine.set(engine_label(DEFAULT_ENGINE))
         self.engine.pack(padx=16, pady=(0, 8))
         self.keep_model = ctk.CTkCheckBox(
-            side, text="โหลดโมเดลค้างไว้ (รูปถัดไปเร็วขึ้น · ไม่มีภาพระหว่างเจน)", font=BODY_FONT)
+            setup, text="โหลดโมเดลค้างไว้ (รูปถัดไปเร็วขึ้น · ไม่มีภาพระหว่างเจน)", font=BODY_FONT)
         self.keep_model.select()
         self.keep_model.pack(anchor="w", padx=16, pady=(0, 8))
 
-        self.size_label = ctk.CTkLabel(side, text="ขนาดรูป (ด้านยาว)", font=HEAD_FONT)
+        self.size_label = ctk.CTkLabel(setup, text="ขนาดรูป (ด้านยาว)", font=HEAD_FONT)
         self.size_label.pack(anchor="w", padx=16)
-        self.size = ctk.CTkSegmentedButton(side, values=["256", "512", "768", "1024"], font=BODY_FONT)
+        self.size = ctk.CTkSegmentedButton(setup, values=["256", "512", "768", "1024"], font=BODY_FONT)
         self.size.set("512")
         self.size.pack(fill="x", padx=16, pady=(0, 8))
-        ctk.CTkLabel(side, text="สัดส่วน (3:4/9:16 แนวตั้ง · 16:9 แนวนอน)", font=HEAD_FONT).pack(anchor="w", padx=16)
-        self.ratio = ctk.CTkSegmentedButton(side, values=sorted(RATIOS), font=BODY_FONT)
+        ctk.CTkLabel(setup, text="สัดส่วน (3:4/9:16 แนวตั้ง · 16:9 แนวนอน)", font=HEAD_FONT).pack(anchor="w", padx=16)
+        self.ratio = ctk.CTkSegmentedButton(setup, values=sorted(RATIOS), font=BODY_FONT)
         self.ratio.set("1:1")
         self.ratio.pack(fill="x", padx=16, pady=(0, 8))
 
-        ctk.CTkLabel(side, text="เฟรมวิดีโอ (เฉพาะโมเดลวิดีโอ)", font=HEAD_FONT).pack(anchor="w", padx=16)
-        self.frames = ctk.CTkSegmentedButton(side, values=["9", "17", "33", "56", "81", "121"],
+        ctk.CTkLabel(setup, text="เฟรมวิดีโอ (เฉพาะโมเดลวิดีโอ)", font=HEAD_FONT).pack(anchor="w", padx=16)
+        self.frames = ctk.CTkSegmentedButton(setup, values=["9", "17", "33", "56", "81", "121"],
                                              font=BODY_FONT)
         self.frames.set("17")
         self.frames.pack(fill="x", padx=16, pady=(0, 8))
-        ctk.CTkLabel(side, text="FPS วิดีโอ", font=HEAD_FONT).pack(anchor="w", padx=16)
-        self.fps = ctk.CTkSegmentedButton(side, values=["16", "24"], font=BODY_FONT)
+        ctk.CTkLabel(setup, text="FPS วิดีโอ", font=HEAD_FONT).pack(anchor="w", padx=16)
+        self.fps = ctk.CTkSegmentedButton(setup, values=["16", "24"], font=BODY_FONT)
         self.fps.set("24")
         self.fps.pack(fill="x", padx=16, pady=(0, 8))
 
-        ctk.CTkLabel(side, text="จำนวนรูป", font=HEAD_FONT).pack(anchor="w", padx=16)
-        self.count = ctk.CTkSegmentedButton(side, values=["1", "2", "4"], font=BODY_FONT)
+        ctk.CTkLabel(setup, text="จำนวนรูป", font=HEAD_FONT).pack(anchor="w", padx=16)
+        self.count = ctk.CTkSegmentedButton(setup, values=["1", "2", "4"], font=BODY_FONT)
         self.count.set("1")
         self.count.pack(fill="x", padx=16, pady=(0, 8))
 
-        ctk.CTkLabel(side, text="LoRA (ต้องตรงรุ่นโมเดล)", font=HEAD_FONT).pack(anchor="w", padx=16)
+        ctk.CTkLabel(setup, text="LoRA (ต้องตรงรุ่นโมเดล)", font=HEAD_FONT).pack(anchor="w", padx=16)
         try:
             lora_names = sorted(list_loras())
         except OSError:
             lora_names = []
-        self.lora = ctk.CTkOptionMenu(side, values=["(ไม่ใช้)"] + lora_names,
+        self.lora = ctk.CTkOptionMenu(setup, values=["(ไม่ใช้)"] + lora_names,
                                      font=BODY_FONT, width=268)
         self.lora.pack(padx=16, pady=(0, 8))
         self._lora_names = ["(ไม่ใช้)"] + lora_names
-        lora_row = ctk.CTkFrame(side, fg_color="transparent")
+        lora_row = ctk.CTkFrame(setup, fg_color="transparent")
         lora_row.pack(fill="x", padx=16)
         ctk.CTkLabel(lora_row, text="แรง LoRA", font=HEAD_FONT).pack(side="left")
         self.lora_val = ctk.CTkLabel(lora_row, text="1.0", font=BODY_FONT, width=30)
         self.lora_val.pack(side="right")
-        self.lora_strength = ctk.CTkSlider(side, from_=0.1, to=2.0, number_of_steps=19,
+        self.lora_strength = ctk.CTkSlider(setup, from_=0.1, to=2.0, number_of_steps=19,
                                           command=self.on_lora)
         self.lora_strength.set(1.0)
         self.lora_strength.pack(fill="x", padx=16, pady=(0, 6))
 
-        steps_row = ctk.CTkFrame(side, fg_color="transparent")
+        steps_row = ctk.CTkFrame(setup, fg_color="transparent")
         steps_row.pack(fill="x", padx=16)
         ctk.CTkLabel(steps_row, text="Steps", font=HEAD_FONT).pack(side="left")
         self.steps_val = ctk.CTkLabel(steps_row, text="4", font=BODY_FONT, width=30)
         self.steps_val.pack(side="right")
-        self.steps = ctk.CTkSlider(side, from_=1, to=30, number_of_steps=29, command=self.on_steps)
+        self.steps = ctk.CTkSlider(setup, from_=1, to=30, number_of_steps=29, command=self.on_steps)
         self.steps.set(4)
         self.steps.pack(fill="x", padx=16, pady=(0, 6))
 
-        cfg_row = ctk.CTkFrame(side, fg_color="transparent")
+        cfg_row = ctk.CTkFrame(setup, fg_color="transparent")
         cfg_row.pack(fill="x", padx=16)
         ctk.CTkLabel(cfg_row, text="CFG", font=HEAD_FONT).pack(side="left")
         self.cfg_val = ctk.CTkLabel(cfg_row, text="1.0", font=BODY_FONT, width=30)
         self.cfg_val.pack(side="right")
-        self.cfg = ctk.CTkSlider(side, from_=1.0, to=7.0, number_of_steps=60, command=self.on_cfg)
+        self.cfg = ctk.CTkSlider(setup, from_=1.0, to=7.0, number_of_steps=60, command=self.on_cfg)
         self.cfg.set(1.0)
         self.cfg.pack(fill="x", padx=16, pady=(0, 6))
 
-        ctk.CTkLabel(side, text="Seed (ว่าง = สุ่มใหม่ทุกรูป)", font=HEAD_FONT).pack(anchor="w", padx=16)
-        seed_row = ctk.CTkFrame(side, fg_color="transparent")
+        ctk.CTkLabel(setup, text="Seed (ว่าง = สุ่มใหม่ทุกรูป)", font=HEAD_FONT).pack(anchor="w", padx=16)
+        seed_row = ctk.CTkFrame(setup, fg_color="transparent")
         seed_row.pack(fill="x", padx=16, pady=(0, 10))
         self.seed = ctk.CTkEntry(seed_row, font=BODY_FONT, placeholder_text="ว่าง = สุ่ม")
         self.seed.pack(side="left", fill="x", expand=True, padx=(0, 8))
         ctk.CTkButton(seed_row, text="สุ่ม", width=60, command=lambda: self.seed.delete(0, tk.END)).pack(side="right")
 
-        ctk.CTkLabel(side, text="ที่เก็บรูป", font=HEAD_FONT).pack(anchor="w", padx=16)
-        save_row = ctk.CTkFrame(side, fg_color="transparent")
+        ctk.CTkLabel(setup, text="ที่เก็บรูป", font=HEAD_FONT).pack(anchor="w", padx=16)
+        save_row = ctk.CTkFrame(setup, fg_color="transparent")
         save_row.pack(fill="x", padx=16, pady=(0, 10))
         self.out_label = ctk.CTkLabel(save_row, text=self.out_dir, font=BODY_FONT, anchor="w",
                                       wraplength=180, justify="left")
         self.out_label.pack(side="left", fill="x", expand=True, padx=(0, 8))
         ctk.CTkButton(save_row, text="เลือก...", width=70, command=self.on_pick_dir).pack(side="right")
 
-        type_row = ctk.CTkFrame(side, fg_color="transparent")
+        type_row = ctk.CTkFrame(setup, fg_color="transparent")
         type_row.pack(fill="x", padx=16, pady=(0, 10))
         self.out_entry = ctk.CTkEntry(type_row, font=BODY_FONT,
                                       placeholder_text="วาง path โฟลเดอร์ตรง ๆ ได้")
@@ -300,11 +306,11 @@ class App(ctk.CTk):
                                    wraplength=268, justify="left")
         self.status.pack(anchor="w", padx=16, pady=(0, 10))
 
-        ctk.CTkLabel(side, text="การใช้งานเครื่อง", font=HEAD_FONT).pack(anchor="w", padx=16)
+        ctk.CTkLabel(setup, text="การใช้งานเครื่อง", font=HEAD_FONT).pack(anchor="w", padx=16)
         self.mon = SysMon()
         self.meters = {}
         for key, label in (("cpu", "CPU"), ("gpu", "GPU"), ("ram", "RAM")):
-            row = ctk.CTkFrame(side, fg_color="transparent")
+            row = ctk.CTkFrame(setup, fg_color="transparent")
             row.pack(fill="x", padx=16, pady=(0, 2))
             ctk.CTkLabel(row, text=label, font=BODY_FONT, width=34).pack(side="left")
             bar = ctk.CTkProgressBar(row, height=8)
@@ -555,7 +561,7 @@ class App(ctk.CTk):
         convert = self.mode_btn.get() == MODE_CONVERT
         if convert:
             self.control_frame.pack_forget()
-            self.convert_frame.pack(fill="x", padx=16, pady=(0, 8), before=self.size_label)
+            self.convert_frame.pack(fill="x", padx=16, pady=(0, 8), before=self.btn)
         else:
             self.convert_frame.pack_forget()
             self.control_frame.pack(fill="x", padx=16, pady=(0, 8), before=self.size_label)
@@ -649,7 +655,7 @@ class App(ctk.CTk):
                 and self.btn.cget("state") != "disabled"):
             # แปลในเธรดแยก แล้วใส่คำแปลกลับช่องเดิม จากนั้นเรียกเจนซ้ำ (รอบนั้นไม่มีอักษรไทยแล้ว)
             if not local_llm.available():
-                messagebox.showwarning("เตือน", f"{local_llm.MISSING_HINT} — หรือเอาติ๊กแปลไทยออกแล้วพิมพ์อังกฤษเอง")
+                messagebox.showwarning("เตือน", f"{local_llm.missing_hint()} — หรือเอาติ๊กแปลไทยออกแล้วพิมพ์อังกฤษเอง")
                 return
             self.btn.configure(state="disabled")
             self.status.configure(text="กำลังแปลไทย→อังกฤษในเครื่อง...")
