@@ -155,9 +155,12 @@ python app.py
 
 - `app.py` — หน้าต่างโปรแกรม (CustomTkinter โทนดาร์ก + แกลเลอรี)
 - `appcore.py` — ส่วนที่ไม่ใช่หน้าต่าง: เมนู/ค่าเริ่มของแต่ละโมเดล (`MODEL_DEFAULTS`), จำค่า, ชื่อไฟล์, ฝัง/อ่านค่าใน PNG
-- `mask_editor.py` — หน้าต่างระบายมาสก์สำหรับ inpaint
+- `mask_editor.py` — หน้าต่างระบายมาสก์สำหรับ inpaint (วาด/ลบ/จิ้มวัตถุ + undo/redo + ขยาย/เบลอขอบ)
+- `mobilesam.py` — จิ้ม/ตีกรอบหาวัตถุด้วย MobileSAM ONNX
+- `outpaint.py` — ขยายรูปออกนอกขอบ (แคนวาส+มาสก์ให้ inpaint) + `test_outpaint.py`
+- `npu_llm.py` — LLM บน NPU ผ่าน FastFlowLM (แปลไทยโดยไม่แตะ GPU) + `test_npu.py`
 - `sd_server.py` — โหลดโมเดลค้างไว้ด้วย sd-server (API แบบ A1111) ใช้ซ้ำ/ปิดเอง/ถอยไป sd-cli
-- `audio_gen.py` — เพลงประกอบคลิปด้วย audio.cpp (ctypes) + รวมเข้าคลิปด้วย ffmpeg
+- `audio_gen.py` — เพลง/SFX/พากย์เสียง/ถอดเสียงด้วย audio.cpp (ctypes) + รวมเพลงเข้าคลิปด้วย ffmpeg + `test_audio.py`
 - `local_llm.py` — แปลไทยเป็นอังกฤษในเครื่องด้วย llama-server ของ Amuse 4.0 + Qwen3-4B
 - `generate.py` — ตัวเจนรูปทีละหลายรูปได้ (`--count`, โหลดโมเดลครั้งเดียว, seed ต่อกัน) + สัดส่วนแนวตั้ง/แนวนอน (`--ratio 3:4` / `9:16` / `16:9`, หรือ `--width`/`--height`) + แปลงรูปจากไฟล์ (`--init-img in.png --style สงกรานต์ --strength 0.6`, แก้เฉพาะจุดเพิ่ม `--mask mask.png) + คลิปยาว (`--init-img in.png --model wan22-5b --target-secs 10` หรือ `--segments 3`)
 - `test_generate.py` — smoke test (`python test_generate.py`)
@@ -236,6 +239,22 @@ python app.py
 - โมเดล **Boogu Image Turbo** (1024px ช้า ~3 นาที 4 steps CFG 1.0): ใช้ไฟล์ของ Amuse
   (`diffusion_models\boogu_image_turbo_hotfix_bf16.safetensors` 19GB + `text_encoders\Qwen3VL-8B-Instruct-Q8_0.gguf`
   + `vae\Flux1\...`) — ต้องเคยโหลดโมเดลนี้ในแอป Amuse มาก่อน
+- **แปลด้วย NPU** (ติ๊ก "แปลด้วย NPU ถ้ามี" — ไม่แย่ง VRAM การ์ดจอ): ต้องมี Amuse 4.3+
+  (ยืม `flmapi.dll` จาก `%LOCALAPPDATA%\Amuse\RuntimeFastFlowLM\npu\`) + โมเดล NPU
+  (เช่น `Qwen3-4B-Instruct-2507-NPU2` จาก `FastFlowLM/Qwen3-4B-Instruct-2507-NPU2`
+  วางใน `models\npu\` — ใช้ได้เฉพาะรุ่นที่ runtime มี xclbins ให้)
+  + NPU driver 32.0.203.311 ขึ้นไป — CLI: `python npu_llm.py "แมวอ้วน"`
+- ปุ่ม **"ถอดเสียง"**: ต้องมีโมเดล ASR ใน `models\audio\` เช่น
+  `cohere-transcribe-2.0-nano-q8_0.gguf` (โฟลเดอร์ Cohere-Transcribe-2-GGUF)
+  หรือ `gigaam-multilingual-v2-rnnt-q8_0.gguf` (โฟลเดอร์ GigaAM-ASR-GGUF)
+  จาก `audio-cpp/audio.cpp-gguf` — CLI: `python audio_gen.py asr clip.mp3`
+- พากย์เสียงเพิ่มโมเดล **Libra TTS** (`libra-tts-q8_0.gguf` โฟลเดอร์ Libra-TTS-GGUF)
+  และ **Reverb TTS** โคลนเสียงได้ (`reverb-tts-q8_0.gguf` จาก `JRufer/Reverb-TTS-GGUF`)
+  — CLI: `python audio_gen.py tts "hello" -o out.wav --voice-audio ref.wav --voice-text "..."`
+- โหมด **จิ้มวัตถุ** ในหน้าระบายมาสก์: ต้องมี `mobile_sam_image_encoder.onnx` (28MB) +
+  `sam_mask_decoder_single.onnx` (16MB) จาก `t9749/mobilesam-onnx` ใน `models\extractors\`
+- ปุ่ม **"ขยายขอบ..."** (outpaint): ไม่ต้องมีอะไรเพิ่ม — ใช้โมเดลรูปเดิม + inpaint ผ่าน sd-cli
+  (`--init-img in.png --outpaint --outpaint-aspect 16:9 --outpaint-expand 0.25`)
 
 ## หมายเหตุ
 

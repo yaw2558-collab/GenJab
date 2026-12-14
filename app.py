@@ -42,6 +42,67 @@ ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
 
 
+def plan_label(plan):
+    """ข้อความสั้นของแผนขยายขอบ เช่น '16:9 +25% ขวา' — ใช้โชว์ป้าย + ฝัง PNG."""
+    aspect = plan.get("aspect") or "สัดส่วนเดิม"
+    pct = f"+{round(plan.get('expand', 0.25) * 100):.0f}%"
+    pos_th = {"top-left": "ซ้ายบน", "top": "บน", "top-right": "ขวาบน", "left": "ซ้าย",
+              "center": "กลาง", "right": "ขวา", "bottom-left": "ซ้ายล่าง",
+              "bottom": "ล่าง", "bottom-right": "ขวาล่าง"}
+    return f"{aspect} {pct} {pos_th.get(plan.get('position', 'center'), '')}".strip()
+
+
+class OutpaintDialog(ctk.CTkToplevel):
+    """ถามสัดส่วน/ขยาย/ตำแหน่ง แล้วเรียก on_ok(plan dict)."""
+
+    def __init__(self, master, on_ok):
+        super().__init__(master)
+        self.title("ขยายขอบรูป")
+        self.on_ok = on_ok
+        self.resizable(False, False)
+        row = ctk.CTkFrame(self, fg_color="transparent")
+        row.pack(fill="x", padx=14, pady=(14, 6))
+        ctk.CTkLabel(row, text="สัดส่วน", font=HEAD_FONT).pack(side="left")
+        self.aspect = ctk.CTkSegmentedButton(row, values=["คงเดิม", "1:1", "16:9", "9:16"],
+                                             font=BODY_FONT)
+        self.aspect.set("คงเดิม")
+        self.aspect.pack(side="right")
+        row2 = ctk.CTkFrame(self, fg_color="transparent")
+        row2.pack(fill="x", padx=14, pady=6)
+        ctk.CTkLabel(row2, text="ขยาย", font=HEAD_FONT).pack(side="left")
+        self.expand = ctk.CTkSegmentedButton(row2, values=["พอดีรูป", "+25%", "+50%"],
+                                             font=BODY_FONT)
+        self.expand.set("+25%")
+        self.expand.pack(side="right")
+        row3 = ctk.CTkFrame(self, fg_color="transparent")
+        row3.pack(fill="x", padx=14, pady=6)
+        ctk.CTkLabel(row3, text="ตำแหน่งรูป", font=HEAD_FONT).pack(side="left")
+        self.pos = ctk.CTkOptionMenu(row3, values=["กลาง", "ซ้าย", "ขวา", "บน", "ล่าง",
+                                                  "ซ้ายบน", "ขวาบน", "ซ้ายล่าง", "ขวาล่าง"],
+                                     font=BODY_FONT, width=140)
+        self.pos.set("กลาง")
+        self.pos.pack(side="right")
+        btns = ctk.CTkFrame(self, fg_color="transparent")
+        btns.pack(fill="x", padx=14, pady=(6, 14))
+        ctk.CTkButton(btns, text="ยกเลิก", width=90, fg_color="#555", hover_color="#666",
+                      command=self.destroy).pack(side="right")
+        ctk.CTkButton(btns, text="ตกลง", width=90, fg_color=ACCENT, hover_color=ACCENT_HOVER,
+                      command=self._ok).pack(side="right", padx=(0, 8))
+        self.transient(master)
+        self.after(50, self.grab_set)
+
+    def _ok(self):
+        aspect = self.aspect.get()
+        exp = {"พอดีรูป": 0.0, "+25%": 0.25, "+50%": 0.5}[self.expand.get()]
+        pos = {"ซ้ายบน": "top-left", "บน": "top", "ขวาบน": "top-right", "ซ้าย": "left",
+               "กลาง": "center", "ขวา": "right", "ซ้ายล่าง": "bottom-left",
+               "ล่าง": "bottom", "ขวาล่าง": "bottom-right"}[self.pos.get()]
+        plan = {"aspect": None if aspect == "คงเดิม" else aspect,
+                "expand": exp, "position": pos}
+        self.destroy()
+        self.on_ok(plan)
+
+
 class App(ctk.CTk):
     def __init__(self):
         super().__init__()
@@ -59,6 +120,7 @@ class App(ctk.CTk):
         self.current_video = None  # คลิปล่าสุดที่เจน/ใส่เพลง — ปุ่ม "ใส่เพลง" ใช้ตัวนี้
         self.mask_img = None
         self.mask_path = os.path.join(tempfile.gettempdir(), "genjab_mask.png")
+        self.outpaint_plan = None  # {"aspect","expand","position"} — ตั้งจากปุ่มขยายขอบ
         self.out_dir = load_out_dir()
         self.switch_requested = False  # launcher (genjab.py) อ่านหลังปิดหน้าต่าง
         self.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -91,7 +153,11 @@ class App(ctk.CTk):
         self.translate_local = ctk.CTkCheckBox(
             side, text="แปลไทยเป็นอังกฤษในเครื่องก่อนเจน (Qwen3 ไม่ใช้เน็ต)", font=BODY_FONT)
         self.translate_local.select()
-        self.translate_local.pack(anchor="w", padx=16, pady=(0, 8))
+        self.translate_local.pack(anchor="w", padx=16, pady=(0, 2))
+        self.npu_translate = ctk.CTkCheckBox(
+            side, text="แปลด้วย NPU ถ้ามี (ไม่แย่ง VRAM การ์ดจอ)", font=BODY_FONT,
+            command=self._apply_npu_env)
+        self.npu_translate.pack(anchor="w", padx=16, pady=(0, 8))
         self.prompt.insert("1.0", DEFAULT_PROMPT)
 
         # แผง ControlNet (โหมดเจนรูป, อยู่แท็บตั้งค่า) — คุมโครงรูปจากรูปอ้างอิง, _apply_mode โชว์/ซ่อน
@@ -160,6 +226,8 @@ class App(ctk.CTk):
         self.mask_label = ctk.CTkLabel(mask_row, text="ไม่ใช้ (แปลงทั้งรูป)", font=BODY_FONT, anchor="w")
         self.mask_label.pack(side="left", fill="x", expand=True, padx=(0, 8))
         ctk.CTkButton(mask_row, text="ล้าง", width=50, command=self.on_clear_mask).pack(side="right")
+        ctk.CTkButton(mask_row, text="ขยายขอบ...", width=80,
+                      command=self.on_outpaint).pack(side="right", padx=(0, 6))
         ctk.CTkButton(mask_row, text="ระบาย...", width=70,
                       command=self.on_paint_mask).pack(side="right", padx=(0, 6))
         ctk.CTkLabel(self.convert_frame, text="ความยาวคลิป (วินาที)", font=HEAD_FONT).pack(anchor="w")
@@ -339,6 +407,9 @@ class App(ctk.CTk):
         self.music_btn = ctk.CTkButton(topbar, text="ใส่เพลง", font=BODY_FONT, width=80,
                                        command=self.on_add_music)
         self.music_btn.pack(side="right", padx=(0, 8))
+        self.asr_btn = ctk.CTkButton(topbar, text="ถอดเสียง", font=BODY_FONT, width=80,
+                                     command=self.on_transcribe)
+        self.asr_btn.pack(side="right", padx=(0, 8))
         self.slideshow_btn = ctk.CTkButton(topbar, text="สไลด์โชว์", font=BODY_FONT, width=90,
                                            command=self.on_slideshow)
         self.slideshow_btn.pack(side="right", padx=(0, 8))
@@ -407,6 +478,7 @@ class App(ctk.CTk):
             "engine3d": local3d_gen.engine3d_id(self.engine3d_menu.get()),
             "keep_model": bool(self.keep_model.get()),
             "translate_local": bool(self.translate_local.get()),
+            "npu_translate": bool(self.npu_translate.get()),
         }
 
     def save_current_settings(self):
@@ -460,6 +532,11 @@ class App(ctk.CTk):
             self.translate_local.select()
         else:
             self.translate_local.deselect()
+        if s.get("npu_translate", False):
+            self.npu_translate.select()
+        else:
+            self.npu_translate.deselect()
+        self._apply_npu_env()
         self._apply_mode()
 
     def _restore_engine3d(self, s):
@@ -786,7 +863,16 @@ class App(ctk.CTk):
             if mask:
                 self.mask_img.save(mask)
                 meta["inpaint"] = True
-            verb = "แก้เฉพาะจุด" if mask else "แปลง"
+            plan = self.outpaint_plan if self.mask_img is None else None
+            if plan:
+                if face_ref:
+                    messagebox.showwarning("เตือน", "ขยายขอบใช้พร้อมคงหน้าเดิมไม่ได้ — เอาติ๊กออกก่อน")
+                    self.btn.configure(state="normal")
+                    return
+                if strength == 0.6:  # ค่าเริ่มอ่อนไปสำหรับเติมพื้นที่ใหม่
+                    strength = 0.9
+                meta["outpaint"] = plan_label(plan)
+            verb = "ขยายขอบ" if plan else ("แก้เฉพาะจุด" if mask else "แปลง")
             self.status.configure(text=(f"กำลัง{verb}รูป..." if count <= 1 else f"กำลัง{verb} {count} รูป...")
                                   + face_note)
             self.progress.start()
@@ -795,7 +881,8 @@ class App(ctk.CTk):
                                    styled_negative, model, count, lora, lora_strength,
                                    face_ref, face_strength,
                                    self.cancel_event),
-                             kwargs={"mask": mask, "meta": meta, "engine": engine},
+                             kwargs={"mask": mask, "meta": meta, "engine": engine,
+                                     "outpaint": plan},
                              daemon=True).start()
             return
         self.status.configure(text="กำลังเจน..." if count <= 1 else f"กำลังเจน {count} รูป...")
@@ -1165,6 +1252,8 @@ class App(ctk.CTk):
             self.slideshow_btn.configure(state="normal")
         if hasattr(self, "meshy_btn"):
             self.meshy_btn.configure(state="normal")
+        if hasattr(self, "asr_btn"):
+            self.asr_btn.configure(state="normal")
         self.cancel_event = None
         self.progress.stop()
 
@@ -1218,28 +1307,37 @@ class App(ctk.CTk):
 
     def work_img2img(self, init_path, prompt, steps, seed, size, strength, cfg, negative, model,
                      count=1, lora=None, lora_strength=1.0, face_ref=None,
-                     face_strength=0.6, cancel_event=None, mask=None, meta=None, engine=None):
+                     face_strength=0.6, cancel_event=None, mask=None, meta=None, engine=None,
+                     outpaint=None):
         try:
             out_dir = self.out_dir
             os.makedirs(out_dir, exist_ok=True)
             paths = next_paths(out_dir, count)
             saved = []
-            for i, path in enumerate(paths):
-                s = (seed + i) % 2**31 if seed is not None else None
-                img, used_seed = img2img(init_path, prompt, strength=strength, steps=steps, seed=s,
-                                         size=size, guidance=cfg, negative=negative, model=model,
-                                         lora=lora, lora_strength=lora_strength,
-                                         face_ref=face_ref, face_strength=face_strength,
-                                         mask=mask, cancel_event=cancel_event, engine=engine,
-                                         on_preview=App._preview_cb(self, cancel_event),
-                                         server=bool(meta and meta.get("keep_model")))
-                save_png(img, path, gen_params(meta, used_seed) if meta else None)
-                saved.append((img, path, used_seed))
-            if len(saved) > 1:
-                self.after(0, self.show_batch_result, saved)
-            else:
-                img, path, used_seed = saved[0]
-                self.after(0, self.show_result, img, path, used_seed)
+            with tempfile.TemporaryDirectory() as otd:
+                w = h = None
+                if outpaint:
+                    import outpaint as _op
+                    b = _op.build_canvas(init_path, otd, size=size, **outpaint)
+                    init_path, mask = b["canvas"], b["mask"]
+                    w, h = b["size"]
+                for i, path in enumerate(paths):
+                    s = (seed + i) % 2**31 if seed is not None else None
+                    img, used_seed = img2img(
+                        init_path, prompt, strength=strength, steps=steps, seed=s,
+                        size=size, guidance=cfg, negative=negative, model=model,
+                        width=w, height=h, lora=lora, lora_strength=lora_strength,
+                        face_ref=face_ref, face_strength=face_strength,
+                        mask=mask, cancel_event=cancel_event, engine=engine,
+                        on_preview=App._preview_cb(self, cancel_event),
+                        server=bool(meta and meta.get("keep_model")) and not outpaint)
+                    save_png(img, path, gen_params(meta, used_seed) if meta else None)
+                    saved.append((img, path, used_seed))
+                if len(saved) > 1:
+                    self.after(0, self.show_batch_result, saved)
+                else:
+                    img, path, used_seed = saved[0]
+                    self.after(0, self.show_result, img, path, used_seed)
         except GenerationCancelled:
             self.after(0, self.show_cancelled)
         except Exception as e:  # noqa: BLE001
@@ -1638,13 +1736,96 @@ class App(ctk.CTk):
             self.on_clear_mask()
             return
         self.mask_img = mask
+        self.outpaint_plan = None  # มาสก์มือชนะแผนขยายขอบ
         self.mask_label.configure(text=f"ระบายแล้ว {mask_coverage(mask) * 100:.0f}% — แก้เฉพาะจุดนั้น")
         self.status.configure(text="ตั้งมาสก์แล้ว — กดแปลงรูปเพื่อเจนใหม่เฉพาะส่วนที่ระบาย "
                                    "(ความแรงสูง ~0.8 เปลี่ยนชัดกว่า)")
 
     def on_clear_mask(self):
         self.mask_img = None
+        self.outpaint_plan = None
         self.mask_label.configure(text="ไม่ใช้ (แปลงทั้งรูป)")
+
+    def on_outpaint(self):
+        """ตั้งแผนขยายขอบ — เปิดไดอะล็อกถามสัดส่วน/ขยาย/ตำแหน่ง แล้วตรวจว่าเติมได้จริง."""
+        init = self.init_img_path.strip()
+        if not init or not os.path.isfile(init):
+            messagebox.showwarning("เตือน", "เลือกรูปต้นฉบับก่อน (ปุ่ม เลือก...) แล้วค่อยขยายขอบ")
+            return
+        try:
+            OutpaintDialog(self, self._set_outpaint)
+        except Exception as e:  # noqa: BLE001
+            self.status.configure(text=f"เปิดหน้าขยายขอบไม่ได้: {e}")
+
+    def _set_outpaint(self, plan):
+        import outpaint as _op
+        from PIL import Image
+        init = self.init_img_path.strip()
+        try:
+            with Image.open(init) as im:
+                _op.plan_canvas(im.size[0], im.size[1], **plan)
+        except (ValueError, FileNotFoundError, OSError) as e:
+            messagebox.showwarning("เตือน", str(e))
+            return
+        self.outpaint_plan = plan
+        self.mask_img = None  # แผนขยายขอบสร้างมาสก์เอง
+        self.mask_label.configure(text=f"ขยายขอบ {plan_label(plan)}")
+        self.status.configure(text="ตั้งขยายขอบแล้ว — กดแปลงรูปเพื่อเติมพื้นที่รอบนอก")
+
+    def _apply_npu_env(self):
+        """ติ๊ก NPU → ให้ local_llm ใช้ NPU ถ้ามี (auto) ไม่งั้นกลับ llama."""
+        try:
+            use = bool(self.npu_translate.get())
+        except (tk.TclError, RuntimeError, AttributeError):
+            return
+        os.environ[local_llm.LLM_BACKEND_ENV] = "auto" if use else "llama"
+
+    def on_transcribe(self):
+        """ถอดเสียงไฟล์เป็นข้อความ — เลือกไฟล์แล้วถอดในเธรดแยก."""
+        if self.btn.cget("state") == "disabled":
+            self.status.configure(text="รองานที่ทำอยู่เสร็จก่อน")
+            return
+        if not audio_gen.available("asr"):
+            hint = audio_gen.ASR_HINT if audio_gen.audiocpp_dir() else audio_gen.RUNTIME_HINT
+            messagebox.showinfo("ถอดเสียง", hint)
+            return
+        src = filedialog.askopenfilename(
+            parent=self, title="เลือกไฟล์เสียงที่จะถอด",
+            filetypes=[("เสียง", "*.wav *.mp3 *.m4a *.ogg *.flac"), ("ทั้งหมด", "*.*")])
+        if not src:
+            return
+        self.btn.configure(state="disabled")
+        self.asr_btn.configure(state="disabled")
+        self.cancel_event = threading.Event()
+        self.status.configure(text=f"กำลังถอดเสียง {os.path.basename(src)}...")
+        self.progress.start()
+        threading.Thread(target=self.work_transcribe, args=(src, self.cancel_event),
+                         daemon=True).start()
+
+    def work_transcribe(self, src, cancel_event=None):
+        try:
+            d = audio_gen.transcribe(src, cancel_event=cancel_event)
+            self.after(0, self.show_transcript_result, src, d)
+        except GenerationCancelled:
+            self.after(0, self.show_cancelled)
+        except Exception as e:  # noqa: BLE001
+            self.after(0, self.show_error, str(e))
+
+    def show_transcript_result(self, src, d):
+        self.progress.stop()
+        self.btn.configure(state="normal")
+        self.asr_btn.configure(state="normal")
+        self.status.configure(text=f"ถอดเสียงเสร็จ: {os.path.basename(src)}")
+        dlg = ctk.CTkToplevel(self)
+        dlg.title("คำถอดเสียง")
+        dlg.geometry("560x320")
+        box = ctk.CTkTextbox(dlg, font=BODY_FONT)
+        box.pack(fill="both", expand=True, padx=12, pady=(12, 6))
+        box.insert("1.0", d["text"] or "(ไม่ได้ยินเสียงพูด)")
+        box.configure(state="disabled")
+        ctk.CTkButton(dlg, text="ปิด", width=90, command=dlg.destroy).pack(pady=(0, 12))
+        dlg.transient(self)
+        dlg.after(50, dlg.grab_set)
 
     def recent_files(self):
         try:

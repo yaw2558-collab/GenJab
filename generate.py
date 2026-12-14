@@ -2517,6 +2517,20 @@ def main():
                     help="ความแรงคงหน้า 0..1 (เฉพาะ --init-img)")
     ap.add_argument("--mask", default=None,
                     help="รูปมาสก์ inpaint ขาว = เจนใหม่ ดำ = คงเดิม (เฉพาะ --init-img)")
+    ap.add_argument("--outpaint", action="store_true",
+                    help="ขยายรูปออกนอกขอบ (เฉพาะ --init-img, สร้างแคนวาส+มาสก์เอง)")
+    ap.add_argument("--outpaint-aspect", default=None, choices=["1:1", "16:9", "9:16"],
+                    help="สัดส่วนแคนวาส (ค่าเริ่มคงสัดส่วนรูปเดิม)")
+    ap.add_argument("--outpaint-expand", type=float, default=0.25,
+                    help="ขยายรอบด้าน 0..1: 0 = พอดีรูป, 0.25 = +25%% (เฉพาะ --outpaint)")
+    ap.add_argument("--outpaint-position", default="center",
+                    choices=["top-left", "top", "top-right", "left", "center",
+                             "right", "bottom-left", "bottom", "bottom-right"],
+                    help="ตำแหน่งรูปบนแคนวาส (เฉพาะ --outpaint)")
+    ap.add_argument("--mask-grow", type=int, default=8,
+                    help="ขยายมาสก์เข้าขอบรูปเดิมกี่พิกเซล (เฉพาะ --outpaint)")
+    ap.add_argument("--mask-feather", type=float, default=0,
+                    help="เบลอขอบมาสก์กี่พิกเซล (เฉพาะ --outpaint)")
     ap.add_argument("--model", default="sd-turbo",
                     choices=["sd-turbo", "sdxl-turbo", "sdxl-base", "anima-turbo", "anima-base", "anima-aesthetic",
                     "anima-fwaun-v6", "anima-schnitza-v2", "anima-lumia-turbo", "anima-icebergmix-turbo", "anima-lavender",
@@ -2579,6 +2593,30 @@ def main():
         if not ext:
             args.output += ".png"
             base, ext = os.path.splitext(args.output)
+        if args.outpaint:
+            import outpaint as _op
+            if args.mask:
+                raise ValueError("--outpaint สร้างมาสก์เอง ใช้พร้อม --mask ไม่ได้")
+            if face_ref:
+                raise ValueError("--outpaint ใช้พร้อมคงหน้าเดิมไม่ได้")
+            with tempfile.TemporaryDirectory() as otd:
+                b = _op.build_canvas(args.init_img, otd, aspect=args.outpaint_aspect,
+                                     expand=args.outpaint_expand,
+                                     position=args.outpaint_position, size=args.size,
+                                     grow=args.mask_grow, feather=args.mask_feather)
+                s = 0.9 if args.strength == 0.6 else args.strength  # ค่าเริ่ม 0.6 อ่อนไปสำหรับเติมพื้นที่ใหม่
+                for i, seed in enumerate(seeds):
+                    img, used = img2img(b["canvas"], prompt, strength=s,
+                                        steps=args.steps, seed=seed, size=args.size,
+                                        guidance=args.cfg, negative=negative,
+                                        model=args.model, width=b["size"][0],
+                                        height=b["size"][1], lora=args.lora,
+                                        lora_strength=args.lora_strength,
+                                        mask=b["mask"], engine=args.engine)
+                    path = args.output if args.count == 1 else f"{base}_{i}{ext}"
+                    img.save(path)
+                    print("saved:", path, "seed:", used)
+            return
         for i, seed in enumerate(seeds):
             img, used = img2img(args.init_img, prompt, strength=args.strength,
                                 steps=args.steps, seed=seed, size=args.size,

@@ -90,4 +90,43 @@ check("clean think", llm.clean("abc</think>hello") == "hello")
 check("clean quotes", llm.clean(chr(34) + "hello" + chr(34)) == "hello")
 check("clean prefix", llm.clean("English prompt: a cat") == "a cat")
 
+old_be = os.environ.get("GENJAB_LLM_BACKEND")
+real_npu = sys.modules.get("npu_llm")
+
+
+class FakeNpu:
+    def __init__(self, avail):
+        self._avail = avail
+        self.calls = []
+
+    def available(self):
+        return self._avail
+
+    def translate(self, text):
+        self.calls.append(text)
+        return "FAKE:" + text
+
+
+try:
+    os.environ.pop("GENJAB_LLM_BACKEND", None)
+    check("default not npu", llm.use_npu() is False)
+    os.environ["GENJAB_LLM_BACKEND"] = "npu"
+    check("forced npu", llm.use_npu() is True)
+    sys.modules["npu_llm"] = FakeNpu(True)
+    os.environ["GENJAB_LLM_BACKEND"] = "auto"
+    check("auto with npu", llm.use_npu() is True)
+    check("auto available", llm.available() is True)
+    check("translate routes npu", llm.translate("สวัสดี") == "FAKE:สวัสดี")
+    sys.modules["npu_llm"] = FakeNpu(False)
+    check("auto without npu", llm.use_npu() is False)
+finally:
+    if old_be is None:
+        os.environ.pop("GENJAB_LLM_BACKEND", None)
+    else:
+        os.environ["GENJAB_LLM_BACKEND"] = old_be
+    if real_npu is None:
+        sys.modules.pop("npu_llm", None)
+    else:
+        sys.modules["npu_llm"] = real_npu
+
 print(f"{N} tests OK")

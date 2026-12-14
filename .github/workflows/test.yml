@@ -32,3 +32,10 @@ jobs:
 
       - name: Run fast backend tests (no models)
         run: python test_generate.py --fast
+
+      - name: Run local LLM / NPU / audio / outpaint tests (no models)
+        run: |
+          python test_local_llm.py
+          python test_npu.py
+          python test_audio.py
+          python test_outpaint.py

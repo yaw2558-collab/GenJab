@@ -316,7 +316,7 @@ FULL_SETTINGS = {"prompt": "a cat astronaut", "negative": "blurry",
                  "style": "สงกรานต์", "strength": 0.6,
                  "keep_face": True, "face_strength": 0.7, "upscaler": "RealESRGAN_x4plus", "extend_secs": "5",
                  "engine": "alt", "engine3d": "meshy",
-                 "keep_model": False, "translate_local": False}
+                 "keep_model": False, "translate_local": False, "npu_translate": False}
 
 
 def test_settings_roundtrip():
@@ -359,6 +359,8 @@ def test_normalize_settings_falls_back():
     assert normalize_settings({"keep_model": False})["keep_model"] is False
     assert normalize_settings({})["translate_local"] is True
     assert normalize_settings({"translate_local": False})["translate_local"] is False
+    assert normalize_settings({})["npu_translate"] is False
+    assert normalize_settings({"npu_translate": True})["npu_translate"] is True
     # size ต้องอยู่ในรายการของโมเดลนั้น
     assert normalize_settings({"model": "sdxl-turbo", "size": "256"})["size"] == "512"
     assert normalize_settings({"model": "sdxl-turbo", "size": "768"})["size"] == "768"
@@ -401,7 +403,7 @@ def test_collect_settings_maps_widgets():
         keep_face=Get(1), face_strength=Get(0.7),
         upscaler_menu=Get("RealESRGAN_x4plus"), extend_secs=Get("5"),
         engine=Get(engine_label("amuse")), engine3d_menu=Get("Meshy API (เสีย credits)"),
-        keep_model=Get(1), translate_local=Get(0))
+        keep_model=Get(1), translate_local=Get(0), npu_translate=Get(1))
     assert App.collect_settings(self) == {
         "prompt": "a cat", "negative": "blurry", "model": "anima-turbo",
         "size": "1024", "ratio": "9:16", "count": "4", "lora": "some-lora",
@@ -410,7 +412,7 @@ def test_collect_settings_maps_widgets():
         "style": "สงกรานต์", "strength": 0.6,
         "keep_face": True, "face_strength": 0.7, "upscaler": "RealESRGAN_x4plus", "extend_secs": "5",
         "engine": "amuse", "engine3d": "meshy",
-        "keep_model": True, "translate_local": False}
+        "keep_model": True, "translate_local": False, "npu_translate": True}
 
 
 def test_engine_labels_roundtrip():
@@ -490,9 +492,11 @@ def test_restore_settings_applies():
             keep_face=W(), face_strength=W(0.6), face_strength_val=W(), extend_secs=W(),
             engine=W(), _engine_labels=[engine_label("amuse"), engine_label("alt")],
             engine3d_menu=W(), _engine3d_labels=["3D ในเครื่อง (ฟรี)", "Meshy API (เสีย credits)"],
-            keep_model=W(), translate_local=W(), _lora_names=["(ไม่ใช้)", "my-lora"])
+            keep_model=W(), translate_local=W(), npu_translate=W(),
+            _lora_names=["(ไม่ใช้)", "my-lora"])
         ns._apply_mode = types.MethodType(App._apply_mode, ns)
         ns._restore_engine3d = types.MethodType(App._restore_engine3d, ns)
+        ns._apply_npu_env = types.MethodType(App._apply_npu_env, ns)
         return ns
 
     with tempfile.TemporaryDirectory() as td:
@@ -1050,6 +1054,56 @@ def test_mask_helpers():
     assert out.getpixel((10, 10))[0] > 0 and out.getpixel((90, 10)) == (0, 0, 0)
 
 
+def test_mask_undo_helpers():
+    from PIL import Image
+    from mask_editor import MODES, MODE_LABELS, apply_select, push_undo
+    assert set(MODE_LABELS) == set(MODES)
+    st = []
+    m = Image.new("L", (8, 8), 0)
+    push_undo(st, m)
+    assert len(st) == 1 and st[0].tobytes() == m.tobytes()
+    m.putpixel((0, 0), 255)
+    assert st[0].getpixel((0, 0)) == 0  # เก็บสำเนา ไม่ใช่ตัวจริง
+    for _ in range(40):
+        push_undo(st, m)
+    assert len(st) == 30  # ตัดเก่าสุด
+    base = Image.new("L", (8, 8), 0)
+    found = Image.new("L", (8, 8), 0)
+    found.paste(255, (0, 0, 4, 8))
+    assert apply_select(base, found).getpixel((0, 0)) == 255
+    assert base.getpixel((0, 0)) == 0  # ไม่แตะต้นฉบับ
+    full = Image.new("L", (8, 8), 255)
+    assert apply_select(full, found, subtract=True).getpixel((0, 0)) == 0
+    assert apply_select(full, found, subtract=True).getpixel((7, 7)) == 255
+
+
+def test_plan_label():
+    from app import plan_label
+    assert plan_label({"aspect": "16:9", "expand": 0.25, "position": "right"}) == "16:9 +25% ขวา"
+    assert plan_label({"aspect": None, "expand": 0.5, "position": "center"}) == "สัดส่วนเดิม +50% กลาง"
+
+
+def test_mobilesam_helpers():
+    import os
+    from PIL import Image
+    import mobilesam as msam
+    assert msam.ENCODER_FILE.endswith(".onnx") and msam.DECODER_FILE.endswith(".onnx")
+    a, s = msam._prep_encoder_input(Image.new("RGB", (512, 256), (1, 2, 3)))
+    assert a.shape == (512, 1024, 3) and abs(s - 2.0) < 1e-9
+    a2, s2 = msam._prep_encoder_input(Image.new("RGB", (2048, 1024)))
+    assert a2.shape == (512, 1024, 3) and abs(s2 - 0.5) < 1e-9
+    old = os.environ.get(msam.ENCODER_ENV)
+    os.environ[msam.ENCODER_ENV] = os.path.join("nope", "missing.onnx")
+    try:
+        assert msam.encoder_model() == ""
+    finally:
+        if old is None:
+            os.environ.pop(msam.ENCODER_ENV, None)
+        else:
+            os.environ[msam.ENCODER_ENV] = old
+    assert isinstance(msam.available(), bool)
+
+
 def test_custom_sdxl_in_menu():
     import appcore
     from appcore import custom_sdxl_defaults
@@ -1202,6 +1256,9 @@ if __name__ == "__main__":
     test_on_model_change_uses_table()
     test_on_reuse_params()
     test_mask_helpers()
+    test_mask_undo_helpers()
+    test_plan_label()
+    test_mobilesam_helpers()
     test_custom_sdxl_in_menu()
     test_comfy_model_in_menu_and_normalized()
     test_app_comfy_img2img_wired()

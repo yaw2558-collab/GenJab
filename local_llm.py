@@ -73,8 +73,25 @@ def llm_model():
     return ""
 
 
+LLM_BACKEND_ENV = "GENJAB_LLM_BACKEND"
+
+
+def use_npu():
+    """ใช้ NPU แปลไหม — env GENJAB_LLM_BACKEND: npu = บังคับ, auto = มีก็ใช้, อื่น = llama."""
+    be = os.environ.get(LLM_BACKEND_ENV, "llama").strip().lower()
+    if be == "npu":
+        return True
+    if be == "auto":
+        import npu_llm
+        return npu_llm.available()
+    return False
+
+
 def available():
     """แปลในเครื่องได้ไหม (มีทั้งตัวรันและโมเดล)."""
+    if use_npu():
+        import npu_llm
+        return npu_llm.available()
     return bool(llama_server_exe() and llm_model())
 
 
@@ -211,6 +228,9 @@ atexit.register(LLM.stop)
 
 
 def translate(text):
+    if use_npu():
+        import npu_llm
+        return npu_llm.translate(text)
     return LLM.translate(text)
 
 

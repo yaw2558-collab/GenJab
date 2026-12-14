@@ -268,7 +268,7 @@ def default_settings():
             "style": NO_STYLE, "strength": 0.6,
             "keep_face": False, "face_strength": 0.6, "upscaler": "", "extend_secs": "1",
             "engine": DEFAULT_ENGINE, "engine3d": "meshy",
-            "keep_model": True, "translate_local": True}
+            "keep_model": True, "translate_local": True, "npu_translate": False}
 
 
 def load_settings():
@@ -345,6 +345,7 @@ def normalize_settings(d):
     s["engine3d"] = e3 if e3 in ("local", "meshy") else "meshy"
     s["keep_model"] = d.get("keep_model", True) is not False
     s["translate_local"] = d.get("translate_local", True) is not False
+    s["npu_translate"] = d.get("npu_translate", False) is True
     return s
 
 
@@ -450,7 +451,8 @@ def ctk_image_size(img_w, img_h, box_w, box_h, scaling=1.0):
 
 META_KEY = "genjab"
 # ค่าที่ไม่ฝังในรูป — ที่เก็บรูป/จำนวนรูป/ตัวขยายรูปเป็นเรื่องของเครื่อง/รอบนั้น ไม่ใช่ของรูป
-META_SKIP = ("out_dir", "count", "upscaler", "extend_secs", "keep_model", "translate_local")
+META_SKIP = ("out_dir", "count", "upscaler", "extend_secs", "keep_model", "translate_local",
+             "npu_translate")
 
 
 def gen_params(settings, seed, **extra):
