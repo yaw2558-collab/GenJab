@@ -1,7 +1,7 @@
 """แปล prompt ไทย→อังกฤษในเครื่อง ด้วย llama-server (llama.cpp ที่มากับ Amuse) — ไม่ต้องใช้เน็ต/คีย์.
 
 โมเดล: env GENJAB_LLM_MODEL ก่อน, ตามด้วย Qwen3-4B-Instruct*.gguf (หรือ LFM3*/Granite*/Qwen4*.gguf) ใน models/ ข้างโปรแกรม,
-สุดท้ายไฟล์ .gguf ในโฟลเดอร์ llm ของ Amuse. ตัวรัน: env GENJAB_LLAMA_SERVER หรือของ Amuse.
+สุดท้ายไฟล์ .gguf ในโฟลเดอร์ llm ของ Amuse. ตัวรัน: env GENJAB_LLAMA_SERVER ก่อน แล้ว runtime/llama-vulkan/ ข้างโปรแกรม แล้วของ Amuse.
 
 server เปิดตอนแปลครั้งแรก (~7 วิ) แปลรอบต่อไป < 1 วิ — ปิดเองเมื่อไม่ได้ใช้ IDLE_SECS
 และ generate ปิดให้ก่อนเจนรูปทุกครั้ง (คืน VRAM ให้โมเดลรูป). ผลแปลจำไว้รายข้อความ.
@@ -11,6 +11,7 @@ import atexit
 import glob
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -24,8 +25,8 @@ from cloud_translate import SYSTEM_PROMPT, has_thai
 
 IDLE_SECS = 300
 START_TIMEOUT = 180
-AMUSE_LLAMA = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Amuse", "RuntimeLlamaCpp",
-                           "vulkan", "llama-server.exe")
+AMUSE_LLAMA_DIR = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Amuse", "RuntimeLlamaCpp")
+AMUSE_LLAMA = os.path.join(AMUSE_LLAMA_DIR, "vulkan", "llama-server.exe")
 
 
 def _app_dir():
@@ -34,11 +35,24 @@ def _app_dir():
 
 
 def llama_server_exe():
-    """llama-server.exe — env GENJAB_LLAMA_SERVER ก่อน แล้วของ Amuse 4.0; ไม่มีคืนสตริงว่าง."""
+    """llama-server.exe — env GENJAB_LLAMA_SERVER ก่อน แล้วที่ห่อมากับแอป
+    (runtime/llama-vulkan/) แล้วของ Amuse (ทุกโฟลเดอร์ใน RuntimeLlamaCpp)
+    สุดท้ายใน PATH; ไม่มีคืนสตริงว่าง."""
     env = os.environ.get("GENJAB_LLAMA_SERVER", "")
     if env:
         return env if os.path.isfile(env) else ""
-    return AMUSE_LLAMA if os.path.isfile(AMUSE_LLAMA) else ""
+    base = _app_dir()
+    for cand in (os.path.join(base, "runtime", "llama-vulkan", "llama-server.exe"),
+                 os.path.join(base, "runtime", "llama-server.exe")):
+        if os.path.isfile(cand):
+            return cand
+    if os.path.isfile(AMUSE_LLAMA):
+        return AMUSE_LLAMA
+    pats = sorted(glob.glob(os.path.join(AMUSE_LLAMA_DIR, "*", "llama-server.exe")))
+    if pats:
+        return pats[0]
+    found = shutil.which("llama-server.exe")
+    return found if found else ""
 
 
 def llm_model():
@@ -67,6 +81,23 @@ def available():
 MISSING_HINT = ("แปลในเครื่องต้องมี llama-server ของ Amuse (4.0+) + โมเดล "
                 "Qwen3-4B-Instruct-2507-Q4_K_M.gguf (หรือ LFM3/Granite/Qwen4 .gguf) "
                 "ใน models/ ข้างโปรแกรม")
+
+EXE_HINT = ("ขาดตัวรัน llama-server.exe — ปกติอยู่ใน runtime/llama-vulkan/ ข้างโปรแกรม "
+"(หรือตั้ง path เองผ่าน env GENJAB_LLAMA_SERVER)")
+MODEL_HINT = ("ขาดโมเดล Qwen3-4B-Instruct-2507-Q4_K_M.gguf (หรือ LFM3/Granite/Qwen4 .gguf) "
+"ใน models/ ข้างโปรแกรม")
+
+
+def missing_hint():
+    """ข้อความบอกของที่ขาดจริง — ตัวรัน โมเดล หรือทั้งคู่ (ว่าง = พร้อมแปล)."""
+    exe, model = llama_server_exe(), llm_model()
+    if not exe and not model:
+        return MISSING_HINT
+    if not exe:
+        return EXE_HINT
+    if not model:
+        return MODEL_HINT
+    return ""
 
 
 def clean(text):
@@ -151,7 +182,7 @@ class LlamaServer:
             return self.cache[text]
         exe, model = llama_server_exe(), llm_model()
         if not exe or not model:
-            raise FileNotFoundError(MISSING_HINT)
+            raise FileNotFoundError(missing_hint())
         url = self._ensure(exe, model)
         body = {"messages": [{"role": "system", "content": SYSTEM_PROMPT},
                              {"role": "user", "content": text}],
