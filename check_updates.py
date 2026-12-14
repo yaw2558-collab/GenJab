@@ -7,6 +7,7 @@
 .venv\\Scripts\\python.exe check_updates.py --sdcli-only # อัปบิลด์ sd-cli อย่างเดียว
 .venv\\Scripts\\python.exe check_updates.py --skip-smoke # ข้ามเจนทดสอบ (เร็ว แต่เสี่ยง)
 .venv\\Scripts\\python.exe check_updates.py --no-switch  # โหลด+ตรวจบิลด์ใหม่ แต่ยังไม่สลับ env
+.venv\\Scripts\\python.exe check_updates.py --no-prune   # เก็บ build เก่าไว้ทั้งหมด (ปกติลบอัตโนมัติ)
 ```
 
 ทำ 2 อย่าง: (1) `git pull --ff-only` (ข้ามถ้ามีงานค้าง/คอมมิตโลคัล;
@@ -15,7 +16,7 @@
 leejet/stable-diffusion.cpp กับโฟลเดอร์ `sdcli-*/` ถ้ามีใหม่กว่า → โหลด zip
 (vulkan + rocm ถ้าเครื่องนี้ใช้ rocm อยู่) → ตรวจ sha256 เทียบ digest ของ
 release → แตกไฟล์ → รัน `--help` + เทียบแฟล็กที่โค้ด GenJab ใช้ → smoke test
-เจนจริง → ผ่านหมดค่อยสลับ env `TEXT2IMAGE_SDCLI*` (ของเก่าเก็บไว้ถอยกลับได้)
+เจนจริง → ผ่านหมดค่อยสลับ env `TEXT2IMAGE_SDCLI*` (เก็บบิลด์ใหม่สุด + ตัวที่กำลังใช้ไว้ถอยกลับ ที่เหลือลบอัตโนมัติ; ปิดด้วย `--no-prune`)
 
 บันทึกผลทุกครั้งที่ `update.log` + แจ้งเตือน Windows toast เฉพาะตอนมีอะไร
 เปลี่ยนหรือล้มเหลว (ไม่มีอะไรใหม่ = เงียบ) — ใช้ stdlib ล้วน ไม่มี dependency.
@@ -396,6 +397,77 @@ def ensure_gitignore(entries):
                 fh.write(e + "\n")
 
 
+# โฟลเดอร์ engine ที่โค้ดอ้างชื่อตรง (เมนู alt / ROCm หลัก) — prune ห้ามแตะ
+PROTECTED_ENGINE_DIRS = frozenset({"sdcli-1106", "sdcli-new", "sdcli-rocm"})
+
+
+def _env_engine_dirs():
+    """ชื่อโฟลเดอร์ engine ที่ env ชี้อยู่ (กำลังใช้จริง) — ห้ามลบเด็ดขาด."""
+    out = set()
+    for var in ("TEXT2IMAGE_SDCLI", "TEXT2IMAGE_SDCLI_ROCM"):
+        p = os.environ.get(var, "")
+        if p:
+            d = os.path.basename(os.path.dirname(os.path.dirname(p)))
+            if d:
+                out.add(d)
+    return out
+
+
+def _numbered_engines(pattern):
+    """[(N, ชื่อโฟลเดอร์)] ของบิลด์ที่มี bin/sd-cli.exe ครบ — ข้ามโฟลเดอร์เสีย."""
+    found = []
+    try:
+        names = os.listdir(ROOT)
+    except OSError:
+        return found
+    for name in names:
+        m = pattern.match(name)
+        if not m:
+            continue
+        if not os.path.isfile(os.path.join(ROOT, name, "bin", "sd-cli.exe")):
+            continue
+        found.append((int(m.group(1)), name))
+    return found
+
+
+def prune_old_engines():
+    """ลบบิลด์ sdcli-N เก่าที่ไม่มีอะไรใช้แล้ว เหลือตัวใหม่สุด + ตัวที่ env ชี้ไว้ถอยกลับ.
+
+    ไม่แตะ: ตัวที่ env ชี้ (กำลังใช้), ตัวใหม่สุดของแต่ละสาย,
+    โฟลเดอร์พิเศษที่โค้ดอ้างชื่อ (alt/ROCm หลัก). ลบไม่ลงแค่ข้าม+log ไม่พังทั้งรอบ."""
+    keep = _env_engine_dirs()
+    removed, freed = [], 0
+    for pattern in (DIR_RE, ROCM_DIR_RE):
+        cands = [(n, name) for n, name in _numbered_engines(pattern)
+                 if name not in PROTECTED_ENGINE_DIRS and name not in keep]
+        if not cands:
+            continue
+        newest = max(n for n, _ in cands)
+        for n, name in sorted(cands):
+            if n == newest:
+                continue
+            p = os.path.join(ROOT, name)
+            try:
+                size = 0
+                for dp, _, fs in os.walk(p):
+                    for f in fs:
+                        try:
+                            size += os.path.getsize(os.path.join(dp, f))
+                        except OSError:
+                            pass
+                shutil.rmtree(p)
+            except OSError as e:
+                log(f"ข้ามลบ {name}: {e}")
+                continue
+            freed += size
+            removed.append(name)
+    if removed:
+        log(f"ลบบิลด์เก่า: {', '.join(removed)}")
+        return (f"ลบบิลด์ sd-cli เก่า {len(removed)} โฟลเดอร์ "
+                f"ได้ที่คืน ~{freed // 1024 // 1024}MB")
+    return "บิลด์เก่าไม่มีอะไรให้ลบ"
+
+
 def update_channel(kind, n, asset, old_exe, env_name, stage_fn, engine_args,
                    check_only, skip_smoke, no_switch):
     """อัปเดตบิลด์ช่องเดียว (vulkan/rocm) — คืนข้อความสรุป."""
@@ -434,7 +506,7 @@ def update_channel(kind, n, asset, old_exe, env_name, stage_fn, engine_args,
     return f"อัป {label} เป็น master-{n} แล้ว"
 
 
-def sdcli_update(check_only=False, skip_smoke=False, no_switch=False):
+def sdcli_update(check_only=False, skip_smoke=False, no_switch=False, no_prune=False):
     """เช็ก + อัปบิลด์ sd-cli ทั้ง 2 ช่อง (ถ้าเครื่องใช้) — คืน list ข้อความสรุป."""
     use_rocm = bool(os.environ.get("TEXT2IMAGE_SDCLI_ROCM")
                     or local_versions(ROCM_DIR_RE)
@@ -468,6 +540,13 @@ def sdcli_update(check_only=False, skip_smoke=False, no_switch=False):
                                       "TEXT2IMAGE_SDCLI_ROCM", stage_rocm,
                                       ("--engine", "rocm"),
                                       check_only, skip_smoke, no_switch))
+    if not check_only and not no_switch and not no_prune:
+        try:
+            _prune_msg = prune_old_engines()
+        except Exception as e:  # noqa: BLE001 - ลบไม่ได้ห้ามพังรอบอัปเดต
+            _prune_msg = f"ลบของเก่าล้มเหลว: {e}"
+        out.append(_prune_msg)
+        log(_prune_msg)
     return out
 
 
@@ -480,6 +559,7 @@ def main(argv=None):
     ap.add_argument("--sdcli-only", action="store_true", help="อัปบิลด์ sd-cli อย่างเดียว")
     ap.add_argument("--skip-smoke", action="store_true", help="ข้ามเจนทดสอบ")
     ap.add_argument("--no-switch", action="store_true", help="ไม่สลับ env")
+    ap.add_argument("--no-prune", action="store_true", help="เก็บ build เก่าไว้ทั้งหมด")
     args = ap.parse_args(argv)
     log("=== เริ่มเช็กอัพเดต ===")
     summaries, failed = [], False
@@ -494,7 +574,7 @@ def main(argv=None):
         log(summaries[-1])
     if do_sdcli:
         try:
-            for s in sdcli_update(args.check, args.skip_smoke, args.no_switch):
+            for s in sdcli_update(args.check, args.skip_smoke, args.no_switch, args.no_prune):
                 summaries.append(s)
                 log(s)
         except Exception as e:  # noqa: BLE001 — รอบบูตห้าม traceback หลุด

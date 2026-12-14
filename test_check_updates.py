@@ -94,4 +94,31 @@ finally:
     cu.shutil.disk_usage = _real_du
 check("slack const", cu.DOWNLOAD_SLACK_BYTES == 512 * 1024 * 1024)
 
+# prune_old_engines: เหลือใหม่สุด + ตัวที่ env ชี้ + alt ที่อ้างชื่อ — ที่เหลือลบ
+import shutil as _shutil
+_ptmp = tempfile.mkdtemp(prefix="genjab-prune-test-")
+for _d in ("sdcli-1195", "sdcli-1221", "sdcli-1226", "sdcli-1106",
+           "sdcli-rocm-1218", "sdcli-rocm-1221", "sdcli-broken"):
+    os.makedirs(os.path.join(_ptmp, _d, "bin"), exist_ok=True)
+for _d in ("sdcli-1195", "sdcli-1221", "sdcli-1226", "sdcli-1106",
+           "sdcli-rocm-1218", "sdcli-rocm-1221"):
+    open(os.path.join(_ptmp, _d, "bin", "sd-cli.exe"), "w").close()
+cu.ROOT = _ptmp
+_old_env = dict(os.environ)
+os.environ["TEXT2IMAGE_SDCLI"] = os.path.join(_ptmp, "sdcli-1221", "bin", "sd-cli.exe")
+os.environ["TEXT2IMAGE_SDCLI_ROCM"] = os.path.join(_ptmp, "sdcli-rocm-1218", "bin", "sd-cli.exe")
+try:
+    _msg = cu.prune_old_engines()
+    _left = sorted(os.listdir(_ptmp))
+    check("prune keeps newest", "sdcli-1226" in _left and "sdcli-rocm-1221" in _left)
+    check("prune keeps env", "sdcli-1221" in _left and "sdcli-rocm-1218" in _left)
+    check("prune keeps alt+broken", "sdcli-1106" in _left and "sdcli-broken" in _left)
+    check("prune deletes old", "sdcli-1195" not in _left)
+    check("prune msg", "1 โฟลเดอร์" in _msg)
+finally:
+    cu.ROOT = old_root
+    os.environ.clear()
+    os.environ.update(_old_env)
+_shutil.rmtree(_ptmp, ignore_errors=True)
+
 print(f"{N} tests OK")
