@@ -3532,8 +3532,12 @@ def test_restyle_video_chains_frames_with_fixed_seed():
     real_run = subprocess.run
     real_img2img = generate.img2img
 
+    servers = []
+    stops = []
+
     def fake_img2img(init_path, prompt="", **kw):
         seen_seeds.append(kw.get("seed"))
+        servers.append(kw.get("server"))
         prompts.append(prompt)
         with Image.open(init_path) as im:
             return im.convert("RGB"), kw.get("seed")
@@ -3557,6 +3561,8 @@ def test_restyle_video_chains_frames_with_fixed_seed():
         generate.resolve_ffmpeg = lambda: os.path.join(td, "ffmpeg.exe")
         generate.img2img = fake_img2img
         subprocess.run = fake_run
+        real_stop = generate.sd_server.SERVER.stop
+        generate.sd_server.SERVER.stop = lambda: stops.append(len(servers))
         progress = []
         try:
             got, seed, n = restyle_video(
@@ -3567,9 +3573,13 @@ def test_restyle_video_chains_frames_with_fixed_seed():
             subprocess.run = real_run
             generate.img2img = real_img2img
             generate.resolve_ffmpeg = old_ff
+            generate.sd_server.SERVER.stop = real_stop
     assert got == os.path.abspath(out), got
     assert seed == 11 and n == 3, (seed, n)
     assert seen_seeds == [11, 11, 11], seen_seeds
+    # โมเดลต้องค้างใน sd-server ทั้งคลิป (ไม่โหลดใหม่ทุกเฟรม) แล้วปิดคืน VRAM หลังเฟรมสุดท้าย
+    assert servers == [True, True, True], servers
+    assert stops == [3], stops
     assert all("3d cartoon" in p for p in prompts), prompts
     assert progress == [(1, 3), (2, 3), (3, 3)], progress
     extract, encode = calls

@@ -227,6 +227,30 @@ def test_load_gallery_thumbs():
         assert load_gallery_thumbs([]) == []
 
 
+def test_load_gallery_thumbs_cache_and_order():
+    """รูปที่ไม่เปลี่ยนใช้ภาพย่อเดิม (ไม่เปิดไฟล์ซ้ำ), ไฟล์ที่ถูกเขียนทับต้องย่อใหม่, ลำดับตาม paths."""
+    import tempfile
+    from PIL import Image
+    from appcore import load_gallery_thumbs
+    with tempfile.TemporaryDirectory() as td:
+        paths = []
+        for i in range(12):
+            p = os.path.join(td, f"g{i:02d}.png")
+            Image.new("RGB", (100 + i * 10, 50), (i * 20, 0, 0)).save(p)
+            paths.append(p)
+        first = load_gallery_thumbs(paths)
+        assert [p for p, _ in first] == paths
+        again = load_gallery_thumbs(paths)
+        assert all(a[1] is b[1] for a, b in zip(first, again))  # จาก cache
+        Image.new("RGB", (40, 80), (0, 255, 0)).save(paths[3])
+        st = os.stat(paths[3])
+        os.utime(paths[3], ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+        third = load_gallery_thumbs(paths)
+        assert third[3][1] is not first[3][1]
+        assert third[3][1].size == (40, 80), third[3][1].size  # รูปเล็กกว่า 84 ไม่ขยาย
+        assert third[0][1] is first[0][1]
+
+
 def test_next_vid_paths():
     import tempfile
     from app import next_vid_path, next_vid_paths
@@ -1223,6 +1247,7 @@ if __name__ == "__main__":
     test_fit_size()
     test_ctk_image_size()
     test_load_gallery_thumbs()
+    test_load_gallery_thumbs_cache_and_order()
     test_apply_out_dir()
     test_app_batch_wired()
     test_settings_roundtrip()

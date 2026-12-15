@@ -261,11 +261,13 @@ def sample_token(logits, temperature=0.0, top_k=0, top_p=1.0, min_p=0.0, rng=Non
 
 
 def _f16_to_f32(ptr, n):
-    """ushort (float16) n ตัว → numpy float32 (copy ทันที — บัฟเฟอร์ของ engine)."""
+    """ushort (float16) n ตัว → numpy float32 (copy ทันที — บัฟเฟอร์ของ engine).
+
+    ใช้ frombuffer แทน struct.unpack: เดิมแตกทั้ง vocab (~150k ค่า) เป็นตัวเลข Python
+    ทุกโทเค็น ~7-14ms เหลือ <1ms ได้ค่าเท่ากันทุกบิต."""
     import numpy
-    import struct
     raw = ctypes.string_at(ptr, n * 2)
-    return numpy.array(struct.unpack("<%de" % n, raw), dtype=numpy.float32)
+    return numpy.frombuffer(raw, dtype="<f2").astype(numpy.float32)
 
 
 class NpuLLM:

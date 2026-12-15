@@ -2398,8 +2398,9 @@ def restyle_video(video_path, prompt="", output="out/restyle.webm", model="sdxl-
     (ลดอาการกะพริบ) ก่อนประกอบกลับที่ fps เดิม + ดึงเสียงต้นฉบับกลับมา.
     คืน (path คลิปผลลัพธ์, seed ที่ใช้จริง, จำนวนเฟรม).
 
-    หมายเหตุ: โมเดลรูปโหลดใหม่ทุกเฟรม — คลิป 2 นาทีที่ 12fps (~1440 เฟรม)
-    ใช้เวลาหลายชั่วโมง แนะนำลองคลิปสั้น 5 วินาทีก่อน."""
+    โมเดลรูปโหลดครั้งเดียวค้างไว้ใน sd-server ตลอดคลิป (server=True) แล้วปิดคืน VRAM
+    ตอนจบ — server ใช้ไม่ได้ img2img ถอยไป sd-cli เอง (โหลดใหม่ทุกเฟรม ช้ากว่ามาก).
+    คลิปยาวยังใช้เวลานาน แนะนำลองคลิปสั้น 5 วินาทีก่อน."""
     if not video_path or not os.path.isfile(video_path):
         raise FileNotFoundError(f"ไม่พบวิดีโอต้นฉบับ: {video_path}")
     if model in VIDEO_MODELS:
@@ -2446,17 +2447,21 @@ def restyle_video(video_path, prompt="", output="out/restyle.webm", model="sdxl-
         if p.returncode != 0 or not frames:
             raise RuntimeError(f"แตกเฟรมวิดีโอล้มเหลว:\n{(p.stderr or p.stdout)[-800:]}")
         n = len(frames)
-        for i, name in enumerate(frames):
-            if cancel_event is not None and cancel_event.is_set():
-                raise GenerationCancelled()
-            img, _ = img2img(os.path.join(td, name), full_prompt, strength=s,
-                             steps=steps, guidance=guidance, size=size, seed=seed,
-                             negative=full_negative, model=model, lora=lora,
-                             lora_strength=lora_strength, cancel_event=cancel_event,
-                             engine=engine)
-            img.save(os.path.join(td, f"styled{i + 1:05d}.png"))
-            if on_frame is not None:
-                on_frame(i + 1, n)
+        try:
+            for i, name in enumerate(frames):
+                if cancel_event is not None and cancel_event.is_set():
+                    raise GenerationCancelled()
+                # server=True: โหลดโมเดลครั้งเดียวค้างใน sd-server ทั้งคลิป (เดิมโหลดใหม่ทุกเฟรม)
+                img, _ = img2img(os.path.join(td, name), full_prompt, strength=s,
+                                 steps=steps, guidance=guidance, size=size, seed=seed,
+                                 negative=full_negative, model=model, lora=lora,
+                                 lora_strength=lora_strength, cancel_event=cancel_event,
+                                 engine=engine, server=True)
+                img.save(os.path.join(td, f"styled{i + 1:05d}.png"))
+                if on_frame is not None:
+                    on_frame(i + 1, n)
+        finally:
+            sd_server.SERVER.stop()  # คืน VRAM ให้ ffmpeg/งานถัดไป ไม่ค้างรอ IDLE_SECS
         if cancel_event is not None and cancel_event.is_set():
             raise GenerationCancelled()
         enc = ([ff, "-y", "-v", "error", "-framerate", str(fps),

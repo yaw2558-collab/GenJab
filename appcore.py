@@ -4,6 +4,8 @@
 import json
 import os
 import shutil
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
@@ -422,18 +424,47 @@ def save_out_dir(out_dir):
 GALLERY_LIMIT = 40
 
 
+_THUMB_CACHE = {}  # (path, size) -> ((mtime_ns, bytes), PIL.Image)
+_THUMB_CACHE_MAX = GALLERY_LIMIT * 4
+_THUMB_LOCK = threading.Lock()
+
+
+def _gallery_thumb(path, size):
+    """ภาพย่อหนึ่งไฟล์ — ใช้ของใน cache ถ้าไฟล์ไม่เปลี่ยน (mtime+ขนาดเท่าเดิม) เปิดไม่ได้คืน None."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key, stamp = (path, size), (st.st_mtime_ns, st.st_size)
+    with _THUMB_LOCK:
+        hit = _THUMB_CACHE.get(key)
+    if hit is not None and hit[0] == stamp:
+        return hit[1]
+    try:
+        with Image.open(path) as im:
+            thumb = im.convert("RGB")
+            thumb.thumbnail((size, size))
+    except Exception:  # noqa: BLE001
+        return None
+    with _THUMB_LOCK:
+        if len(_THUMB_CACHE) >= _THUMB_CACHE_MAX:
+            _THUMB_CACHE.clear()  # ง่ายและพอ: แกลเลอรีโชว์ไม่เกิน GALLERY_LIMIT รูป
+        _THUMB_CACHE[key] = (stamp, thumb)
+    return thumb
+
+
 def load_gallery_thumbs(paths, size=84):
-    """เปิด+ย่อรูปทีละไฟล์ คืน [(path, PIL.Image)] — ไม่แตะ Tk รันใน worker thread ได้."""
-    thumbs = []
-    for path in paths:
-        try:
-            with Image.open(path) as im:
-                thumb = im.convert("RGB")
-                thumb.thumbnail((size, size))
-                thumbs.append((path, thumb))
-        except Exception:  # noqa: BLE001, PERF203
-            continue
-    return thumbs
+    """เปิด+ย่อรูป คืน [(path, PIL.Image)] เรียงตาม paths — ไม่แตะ Tk รันใน worker thread ได้.
+
+    ถอดรหัสหลายไฟล์พร้อมกัน (Pillow ปล่อย GIL ตอน decode) + จำภาพย่อของไฟล์ที่ไม่เปลี่ยน
+    — รีเฟรชหลังเจนรูปใหม่เปิดแค่ไฟล์ใหม่ (สำคัญตอนเก็บรูปบน NAS)."""
+    paths = list(paths)
+    if not paths:
+        return []
+    workers = max(1, min(8, len(paths), os.cpu_count() or 1))
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        thumbs = list(ex.map(lambda p: _gallery_thumb(p, size), paths))
+    return [(p, t) for p, t in zip(paths, thumbs) if t is not None]
 
 
 def fit_size(img_w, img_h, box_w, box_h):

@@ -83,6 +83,21 @@ finally:
     else:
         os.environ[npu.NPU_MODEL_ENV] = old_mod
 
+# logits float16 จาก engine → float32 ต้องได้ค่าเท่ากับวิธีเดิม (struct.unpack) ทุกตัว
+import ctypes
+import struct
+_vals = numpy.array([0.0, -0.0, 1.5, -2.25, 65504.0, 1e-7, numpy.inf, -numpy.inf]
+                    + list(numpy.linspace(-30, 30, 1000)), dtype=numpy.float16)
+_buf = ctypes.create_string_buffer(_vals.tobytes(), len(_vals) * 2)
+_ptr = ctypes.cast(_buf, ctypes.POINTER(ctypes.c_ushort))
+_got = npu._f16_to_f32(_ptr, len(_vals))
+_old = numpy.array(struct.unpack("<%de" % len(_vals), _vals.tobytes()), dtype=numpy.float32)
+check("f16 dtype", _got.dtype == numpy.float32 and _got.shape == (len(_vals),))
+check("f16 same as struct", numpy.array_equal(_got, _old))
+_buf[0:2] = b"\x00\x3c"  # แก้บัฟเฟอร์ engine ทีหลังต้องไม่กระทบค่าที่คืนไป (copy แล้ว)
+check("f16 copied", _got[0] == 0.0)
+check("f16 writable", _got.flags.writeable)
+
 check("cli status", npu.main([]) == 0)
 
 print(f"{N} tests OK")
