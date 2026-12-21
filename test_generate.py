@@ -1538,6 +1538,14 @@ def test_model_files_anima_turbo_v11():
             local_v11 = os.path.join(local, "anima-turbo-v1.1.safetensors")
             open(local_v11, "w").close()
             assert model_files("anima-turbo")["m"] == local_v11
+            # v1.2 / v1.2b ใหม่กว่า → เลือกก่อน v1.1 (แม้ v1.1 อยู่ใน Amuse)
+            open(v11, "w").close()
+            local_v12 = os.path.join(local, "anima-turbo-v1.2.safetensors")
+            open(local_v12, "w").close()
+            assert model_files("anima-turbo")["m"] == local_v12
+            local_v12b = os.path.join(local, "anima-turbo-v1.2b.safetensors")
+            open(local_v12b, "w").close()
+            assert model_files("anima-turbo")["m"] == local_v12b
         finally:
             generate.AMUSE_MODELS, generate.LOCAL_MODELS = old_amuse, old_local
 

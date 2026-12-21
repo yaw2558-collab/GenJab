@@ -1164,7 +1164,9 @@ def model_files(name):
                 "or put Wan2.2-TI2V-5B-Q8_0.gguf + umt5-xxl-encoder-Q8_0.gguf + "
                 "wan2.2_vae.safetensors in models/)")
         return f
-    anima_models = {"anima-turbo": ("anima-turbo-v1.1.safetensors",
+    anima_models = {"anima-turbo": ("anima-turbo-v1.2b.safetensors",
+                                        "anima-turbo-v1.2.safetensors",
+                                        "anima-turbo-v1.1.safetensors",
                                         "anima-turbo-v1.0.safetensors"),
                     "anima-aesthetic": ("anima-aesthetic-v1.1.safetensors",),
                     "anima-fwaun-v6": ("fwaun-tune_anima-turbo_v6.0_bf16.safetensors",),
@@ -1182,8 +1184,8 @@ def model_files(name):
                 f"ไม่พบ models/{dst} "
                 f"— รัน `python convert_anima_base.py{arg}` ครั้งเดียวก่อน")
     elif name in anima_models:
-        # เลือกไฟล์ใหม่สุดที่มี — v1.1 ใน Amuse ก่อน, รองลงมาไฟล์ที่โหลดเองใน models/,
-        # สุดท้าย v1.0 เดิมใน Amuse (กันเครื่องที่ยังไม่อัปเดต)
+        # เลือกไฟล์ใหม่สุดที่มีตามลำดับในลิสต์ (v1.2b > v1.2 > v1.1 > v1.0) —
+        # แต่ละรุ่นดูใน Amuse ก่อน แล้ว models/ (กันเครื่องที่ยังไม่อัปเดต)
         m = ""
         for fn in anima_models[name]:
             for base in amuse_subdirs("diffusion") + [LOCAL_MODELS]:
