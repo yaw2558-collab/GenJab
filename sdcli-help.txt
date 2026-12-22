@@ -1,5 +1,5 @@
-stable-diffusion.cpp version unknown, commit 999f489
-Usage: C:\Users\yaw25\GenJab\sdcli-1243\bin\sd-cli.exe [options]
+stable-diffusion.cpp version unknown, commit b76a6c3
+Usage: C:\Users\yaw25\GenJab\sdcli-1281\bin\sd-cli.exe [options]
 
 CLI Options:
   -o, --output <string>          path to write result image to. you can use printf-style %d format specifiers for image
@@ -16,7 +16,8 @@ CLI Options:
                                  first pass (base-resolution or high-noise). Default: 1
   --output-begin-idx <int>       starting index for output image sequence, must be non-negative (default 0 if specified
                                  %d in output path, 1 otherwise)
-  --compression-quality <int>    compression quality of video and JPEG / WebP images (90 by default)
+  --compression-quality <int>    compression quality of video and JPEG / WebP images (90 by default, 100 for lossless
+                                 WebP images)
   --convert-name                 convert tensor name (for convert mode)
   --color                        colors the logging tags according to level
   --preview-noisy                enables previewing noisy inputs of the models rather than the denoised outputs
@@ -72,8 +73,10 @@ Context Options:
   --params-backend <string>                parameter backend assignment, e.g. disk, cpu, or diffusion=disk,clip=cpu
   --split-mode <string>                    weight distribution for modules assigned multiple devices (--backend
                                            "diffusion=cuda0&cuda1"): layer (whole transformer blocks per device,
-                                           default) or row (matmul rows split across devices, CUDA only). Accepts a
-                                           single mode or per-module assignments, e.g. row or diffusion=row,te=layer
+                                           default) or row (matmul rows split across devices). Row requires GGML
+                                           split-buffer support. With bundled or current upstream GGML, CUDA falls back
+                                           to layer. Accepts a single mode or per-module assignments, e.g. row or
+                                           diffusion=row,te=layer
   --rpc-servers <string>                   comma-separated list of RPC servers to connect to for offloading, in the
                                            format host:port, e.g. localhost:50052,192.168.1.3:50052
   --max-vram <string>                      optional per-device budget in GiB for managed weights, runner buffers, and
@@ -92,8 +95,8 @@ Context Options:
   --disable-prefetch                       disable asynchronous weight prefetch (defaults to false)
   --disable-segmented-compute              force monolithic graph execution even when automatic graph cutting is needed
                                            (defaults to false)
-  --eager-load                             read params at model-load time into the highest residency location with free
-                                           capacity instead of on first use (defaults to false)
+  --eager-load                             read weights at model load as capacity allows; sd-server loads the startup
+                                           model before listening (defaults to false)
   --force-sdxl-vae-conv-scale              force use of conv scale on sdxl vae
   --offload-to-cpu                         place the weights in RAM to save VRAM, and automatically load them into VRAM
                                            when needed
@@ -113,10 +116,11 @@ Context Options:
                                            (currently equivalent to raw)
   --conv-direct                            on|off|auto or diffusion/vae/controlnet assignments (default: auto), e.g.
                                            auto,vae=off. Overrides legacy convolution flags
-  --attn-type                              auto|flash|sage|int8|sol|spark|off (i8 is an alias of int8) or module
-                                           assignments (default: auto), e.g. auto,diffusion=sol,te=off. sage, int8, sol,
-                                           and spark are diffusion-only and use flash attention for unsupported layers.
-                                           Repeated options and their aliases merge in order
+  --attn-type                              auto|flash|sage|sage1|sage2|sage2++|sage3|int8|sol|spark|off (i8 is an alias
+                                           of int8) or module assignments (default: auto), e.g.
+                                           auto,diffusion=sol,te=off. All sage modes, int8, sol, and spark are
+                                           diffusion-only and use flash attention for unsupported layers. Repeated
+                                           options and their aliases merge in order
   --flash-attn                             alias of --attn-type with on mapped to flash: on|off|auto or module
                                            assignments, e.g. auto,te=off,vae=on
   --sage-attn                              alias of --attn-type diffusion=sage: native CUDA SageAttention in the
@@ -269,6 +273,6 @@ DGL Options:
   --run-once                   on|off (default: on). Release DGL models after their last use when on
   --tensor                     save a named result tensor as .npy (NAME FILE, repeatable)
   --autodl                     on|off (default: off). Download missing DGL models
-  --download-threads           maximum concurrent DGL transfers (default: 8, range: 1-256)
+  --download-threads           connections per DGL download file (default: 8, range: 1-256)
   --allow-download-dir         allow downloads to this directory (repeatable)
   --allow-download-host        allow HTTPS downloads from this hostname (repeatable)
