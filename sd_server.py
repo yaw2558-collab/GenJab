@@ -97,6 +97,7 @@ class SdServer:
         self.port = None
         self.log_path = None
         self._idle = None
+        self.failures = 0  # จำนวนครั้งที่ใช้ server ไม่ได้ (ผู้เรียกนับเพิ่ม) — ลูปหลายเฟรมใช้ตัดสินใจเลิกลอง
 
     # ---------- วงจรชีวิต ----------
     def alive(self):

@@ -121,4 +121,64 @@ finally:
     os.environ.update(_old_env)
 _shutil.rmtree(_ptmp, ignore_errors=True)
 
+# บิลด์ที่ smoke ไม่ผ่าน: ต้องลบโฟลเดอร์ ลองใหม่รอบหน้า ครบ 3 ครั้งค่อยข้าม และไม่ขวางช่อง rocm
+_ftmp = tempfile.mkdtemp(prefix="genjab-fail-test-")
+_names = ("ROOT", "FAILED_PATH", "log", "ensure_gitignore", "help_bytes", "check_free_space",
+          "download_asset", "stage_vulkan", "stage_rocm", "smoke", "set_user_env", "HELP_PATH",
+          "code_flags", "fetch_releases")
+_saved = {k: getattr(cu, k) for k in _names}
+_old_env = dict(os.environ)
+
+
+def _stage(prefix):
+    def go(n, _zip):
+        d = os.path.join(_ftmp, f"{prefix}{n}", "bin")
+        os.makedirs(d)
+        exe = os.path.join(d, "sd-cli.exe")
+        open(exe, "w").close()
+        return exe
+    return go
+
+
+_downloads = []
+try:
+    cu.ROOT = _ftmp
+    cu.FAILED_PATH = os.path.join(_ftmp, "update_failed.json")
+    cu.HELP_PATH = os.path.join(_ftmp, "help.txt")
+    cu.log = lambda m: None
+    cu.ensure_gitignore = lambda e: None
+    cu.help_bytes = lambda e: b"--x " * 200
+    cu.code_flags = lambda: set()
+    cu.check_free_space = lambda *a: None
+    cu.download_asset = lambda a, d: _downloads.append(a["name"])
+    cu.stage_vulkan, cu.stage_rocm = _stage("sdcli-"), _stage("sdcli-rocm-")
+    cu.smoke = lambda env, tag, args=(): not tag.startswith("vulkan")
+    _set = []
+    cu.set_user_env = lambda k, v: _set.append(k)
+    os.environ.pop("TEXT2IMAGE_SDCLI", None)
+    os.environ["TEXT2IMAGE_SDCLI_ROCM"] = os.path.join(_ftmp, "sdcli-rocm-1", "bin", "sd-cli.exe")
+    cu.fetch_releases = lambda: [{"tag_name": "master-1300-abc", "assets": [
+        {"name": "sd-master-abc-bin-win-vulkan-x64.zip"},
+        {"name": "sd-master-abc-bin-win-rocm-10.1.0-x64.zip"}]}]
+    for _i in range(3):
+        try:
+            cu.sdcli_update(no_prune=True)
+            check("failed build raises", False)
+        except RuntimeError as e:
+            check("failed build raises", "smoke" in str(e))
+        check("failed build removed", not os.path.exists(os.path.join(_ftmp, "sdcli-1300")))
+    check("rocm still switched", _set == ["TEXT2IMAGE_SDCLI_ROCM"])
+    check("retried 3 times", sum("vulkan" in d for d in _downloads) == 3)
+    _out = cu.sdcli_update(no_prune=True)
+    check("skips after 3", _out[0].startswith("ข้าม") and len(_downloads) == 4)
+    os.environ["TEXT2IMAGE_SDCLI"] = os.path.join(_ftmp, "sdcli-1200", "bin", "sd-cli.exe")
+    check("env behind warns", "1200" in cu._env_behind("TEXT2IMAGE_SDCLI", cu.DIR_RE, 1243))
+    check("env current quiet", cu._env_behind("TEXT2IMAGE_SDCLI", cu.DIR_RE, 1200) == "")
+finally:
+    for _k, _v in _saved.items():
+        setattr(cu, _k, _v)
+    os.environ.clear()
+    os.environ.update(_old_env)
+    _shutil.rmtree(_ftmp, ignore_errors=True)
+
 print(f"{N} tests OK")

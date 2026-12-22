@@ -37,6 +37,8 @@ import zipfile
 ROOT = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(ROOT, "update.log")
 HELP_PATH = os.path.join(ROOT, "sdcli-help.txt")
+FAILED_PATH = os.path.join(ROOT, "update_failed.json")  # {"vulkan-1300": จำนวนครั้งที่ไม่ผ่าน}
+MAX_BUILD_TRIES = 3  # บิลด์เดิมไม่ผ่านครบเท่านี้เลิกโหลดซ้ำ รอรุ่นถัดไป (rocm ก้อนละ ~300MB)
 GITIGNORE_PATH = os.path.join(ROOT, ".gitignore")
 API_URL = "https://api.github.com/repos/leejet/stable-diffusion.cpp/releases?per_page=10"
 TAG_RE = re.compile(r"^master-(\d+)-([0-9a-f]+)$")
@@ -468,9 +470,50 @@ def prune_old_engines():
     return "บิลด์เก่าไม่มีอะไรให้ลบ"
 
 
-def update_channel(kind, n, asset, old_exe, env_name, stage_fn, engine_args,
-                   check_only, skip_smoke, no_switch):
-    """อัปเดตบิลด์ช่องเดียว (vulkan/rocm) — คืนข้อความสรุป."""
+def load_failed():
+    """บิลด์ที่เคยไม่ผ่าน {"vulkan-1300": ครั้ง} — ไฟล์ไม่มี/พังคืน {}."""
+    try:
+        with open(FAILED_PATH, encoding="utf-8") as fh:
+            d = json.load(fh)
+        return {k: int(v) for k, v in d.items()}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def mark_failed(kind, n):
+    """นับครั้งที่บิลด์นี้ไม่ผ่าน (เก็บเฉพาะรุ่นล่าสุดของแต่ละช่อง) — คืนจำนวนครั้ง."""
+    d = load_failed()
+    key = f"{kind}-{n}"
+    tries = d.get(key, 0) + 1
+    d = {k: v for k, v in d.items() if not k.startswith(kind + "-")}
+    d[key] = tries
+    try:
+        with open(FAILED_PATH, "w", encoding="utf-8") as fh:
+            json.dump(d, fh)
+    except OSError:
+        pass
+    return tries
+
+
+def update_channel(kind, n, *args):
+    """อัปเดตบิลด์ช่องเดียว — ไม่ผ่านต้องลบโฟลเดอร์ที่แตกไว้ ไม่งั้นรอบหน้านับว่า "ล่าสุดแล้ว"."""
+    if load_failed().get(f"{kind}-{n}", 0) >= MAX_BUILD_TRIES:
+        return (f"ข้าม {kind} master-{n}: ไม่ผ่านมาแล้ว {MAX_BUILD_TRIES} ครั้ง รอรุ่นถัดไป "
+                "(ลบ update_failed.json ถ้าอยากลองใหม่)")
+    try:
+        return _update_channel(kind, n, *args)
+    except Exception:
+        name = f"sdcli-{n}" if kind == "vulkan" else f"sdcli-rocm-{n}"
+        staged = os.path.join(ROOT, name)
+        if os.path.isdir(staged):  # แตกไฟล์แล้วแต่ไม่ผ่าน (โหลดไม่สำเร็จไม่นับ)
+            shutil.rmtree(staged, ignore_errors=True)
+            mark_failed(kind, n)
+        raise
+
+
+def _update_channel(kind, n, asset, old_exe, env_name, stage_fn, engine_args,
+                    check_only, skip_smoke, no_switch):
+    """โหลด → แตก → ตรวจ → สลับ ของช่องเดียว (vulkan/rocm) — คืนข้อความสรุป."""
     label = {"vulkan": "Vulkan", "rocm": "ROCm"}[kind]
     if check_only:
         return f"มีบิลด์ {label} ใหม่ master-{n} (--check ไม่โหลดให้)"
@@ -506,6 +549,16 @@ def update_channel(kind, n, asset, old_exe, env_name, stage_fn, engine_args,
     return f"อัป {label} เป็น master-{n} แล้ว"
 
 
+def _env_behind(env_name, pattern, newest):
+    """env ยังชี้บิลด์เก่ากว่าตัวใหม่สุดในเครื่องไหม — คืนข้อความเตือนต่อท้าย (ไม่ใช่คืนสตริงว่าง)."""
+    p = os.environ.get(env_name, "")
+    m = pattern.match(os.path.basename(os.path.dirname(os.path.dirname(p)))) if p else None
+    if m and int(m.group(1)) < newest:
+        return (f" แต่ยังใช้ master-{m.group(1)} อยู่ — ตัวใหม่อาจเคยไม่ผ่านทดสอบ "
+                "ลบโฟลเดอร์ตัวใหม่แล้วรันใหม่เพื่อลองอีกครั้ง")
+    return ""
+
+
 def sdcli_update(check_only=False, skip_smoke=False, no_switch=False, no_prune=False):
     """เช็ก + อัปบิลด์ sd-cli ทั้ง 2 ช่อง (ถ้าเครื่องใช้) — คืน list ข้อความสรุป."""
     use_rocm = bool(os.environ.get("TEXT2IMAGE_SDCLI_ROCM")
@@ -520,26 +573,34 @@ def sdcli_update(check_only=False, skip_smoke=False, no_switch=False, no_prune=F
         return ["ข้าม sd-cli: ไม่เจอ release ที่มี asset ครบ"]
     n, _sha, assets = rel
     log(f"release ล่าสุด: master-{n}")
-    ensure_gitignore(["update.log"])
-    out = []
+    ensure_gitignore(["update.log", "update_failed.json"])
+    out, errors = [], []
+
+    def channel(*args):  # ช่องหนึ่งพังต้องไม่ขวางอีกช่อง
+        try:
+            out.append(update_channel(*args))
+        except Exception as e:  # noqa: BLE001
+            errors.append(str(e))
+            log(f"{args[0]} master-{args[1]} ล้มเหลว: {e}")
+
     if n <= local_vk:
-        out.append(f"บิลด์ Vulkan ล่าสุดแล้ว (master-{local_vk})")
+        out.append(f"บิลด์ Vulkan ล่าสุดแล้ว (master-{local_vk})"
+                   + _env_behind("TEXT2IMAGE_SDCLI", DIR_RE, local_vk))
     else:
         ensure_gitignore([f"sdcli-{n}/"])
-        out.append(update_channel("vulkan", n, assets["vulkan"],
-                                  os.environ.get("TEXT2IMAGE_SDCLI", ""),
-                                  "TEXT2IMAGE_SDCLI", stage_vulkan, (),
-                                  check_only, skip_smoke, no_switch))
+        channel("vulkan", n, assets["vulkan"], os.environ.get("TEXT2IMAGE_SDCLI", ""),
+                "TEXT2IMAGE_SDCLI", stage_vulkan, (), check_only, skip_smoke, no_switch)
     if use_rocm:
         if n <= local_rc:
-            out.append(f"บิลด์ ROCm ล่าสุดแล้ว (master-{local_rc})")
+            out.append(f"บิลด์ ROCm ล่าสุดแล้ว (master-{local_rc})"
+                       + _env_behind("TEXT2IMAGE_SDCLI_ROCM", ROCM_DIR_RE, local_rc))
         else:
             ensure_gitignore([f"sdcli-rocm-{n}/"])
-            out.append(update_channel("rocm", n, assets["rocm"],
-                                      os.environ.get("TEXT2IMAGE_SDCLI_ROCM", ""),
-                                      "TEXT2IMAGE_SDCLI_ROCM", stage_rocm,
-                                      ("--engine", "rocm"),
-                                      check_only, skip_smoke, no_switch))
+            channel("rocm", n, assets["rocm"], os.environ.get("TEXT2IMAGE_SDCLI_ROCM", ""),
+                    "TEXT2IMAGE_SDCLI_ROCM", stage_rocm, ("--engine", "rocm"),
+                    check_only, skip_smoke, no_switch)
+    if errors:
+        raise RuntimeError("; ".join(errors + out))
     if not check_only and not no_switch and not no_prune:
         try:
             _prune_msg = prune_old_engines()

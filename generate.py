@@ -670,6 +670,7 @@ def _server_gen(cli, model, files, prompt, lora_args, negative, w, h, steps, gui
     except Exception as e:  # noqa: BLE001 — server พัง ถอยไป sd-cli (ช้ากว่าแต่ชัวร์)
         print(f"[sd-server] ใช้ไม่ได้ ถอยไป sd-cli: {e}", file=sys.stderr)
         sd_server.SERVER.stop()
+        sd_server.SERVER.failures += 1
         return None
     return imgs if len(imgs) == n else None
 
@@ -2449,16 +2450,25 @@ def restyle_video(video_path, prompt="", output="out/restyle.webm", model="sdxl-
         if p.returncode != 0 or not frames:
             raise RuntimeError(f"แตกเฟรมวิดีโอล้มเหลว:\n{(p.stderr or p.stdout)[-800:]}")
         n = len(frames)
+        # server พังตั้งแต่เฟรมแรก หรือพังติดกัน 2 เฟรม = เลิกลอง ใช้ sd-cli ทั้งคลิปที่เหลือ
+        # (ไม่งั้นรอ server เปิดไม่ขึ้นซ้ำได้ถึง START_TIMEOUT ทุกเฟรม)
+        use_server, server_worked, fails = True, False, 0
         try:
             for i, name in enumerate(frames):
                 if cancel_event is not None and cancel_event.is_set():
                     raise GenerationCancelled()
                 # server=True: โหลดโมเดลครั้งเดียวค้างใน sd-server ทั้งคลิป (เดิมโหลดใหม่ทุกเฟรม)
+                before = sd_server.SERVER.failures
                 img, _ = img2img(os.path.join(td, name), full_prompt, strength=s,
                                  steps=steps, guidance=guidance, size=size, seed=seed,
                                  negative=full_negative, model=model, lora=lora,
                                  lora_strength=lora_strength, cancel_event=cancel_event,
-                                 engine=engine, server=True)
+                                 engine=engine, server=use_server)
+                if sd_server.SERVER.failures > before:
+                    fails += 1
+                    use_server = server_worked and fails < 2
+                elif use_server:
+                    server_worked, fails = True, 0
                 img.save(os.path.join(td, f"styled{i + 1:05d}.png"))
                 if on_frame is not None:
                     on_frame(i + 1, n)
@@ -2541,7 +2551,7 @@ def main():
     ap.add_argument("--model", default="sd-turbo",
                     choices=["sd-turbo", "sdxl-turbo", "sdxl-base", "anima-turbo", "anima-base", "anima-aesthetic",
                     "anima-fwaun-v6", "anima-schnitza-v2", "anima-lumia-turbo", "anima-icebergmix-turbo", "anima-lavender",
-                    "qwen21", "qwen21-turbo", "iris-3b", "iris-turbo", "flux2-dev", "fibo2-turbo", "minimax-h3", "minimax-h3-image", "wan22-5b", "zimage-turbo", "llada-turbo", "ernie-turbo", "boogu-turbo", "ideogram46"]
+                    "qwen21", "qwen21-turbo", "iris-3b", "iris-turbo", "flux2-dev", "fibo2-turbo", "moss-sft", "minimax-h3", "minimax-h3-image", "wan22-5b", "zimage-turbo", "llada-turbo", "ernie-turbo", "boogu-turbo", "ideogram46"]
                     + [CUSTOM_SDXL_PREFIX + s for s in list_sdxl_checkpoints()])
     ap.add_argument("--count", type=int, default=1, help="จำนวนรูป/คลิปต่อครั้ง (รูปโหลดโมเดลครั้งเดียว)")
     ap.add_argument("--backend", default="sd-cli", choices=["sd-cli", "comfy"],

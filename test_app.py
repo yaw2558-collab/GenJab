@@ -388,6 +388,11 @@ def test_normalize_settings_falls_back():
     # size ต้องอยู่ในรายการของโมเดลนั้น
     assert normalize_settings({"model": "sdxl-turbo", "size": "256"})["size"] == "512"
     assert normalize_settings({"model": "sdxl-turbo", "size": "768"})["size"] == "768"
+    # ทุกโมเดล: ค่าพังต้องได้ขนาดที่โมเดลนั้นมีจริง (Iris/วิดีโอไม่มี 512)
+    from appcore import MODEL_IDS, MODEL_SIZES
+    for mid in MODEL_IDS.values():
+        assert normalize_settings({"model": mid, "size": "9999"})["size"] in MODEL_SIZES[mid], mid
+    assert normalize_settings({"model": "iris-turbo", "size": "512"})["size"] == "1024"
 
 
 def test_save_out_dir_merges():

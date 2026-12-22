@@ -319,7 +319,11 @@ def normalize_settings(d):
     mid = d.get("model", "")
     s["model"] = mid if mid in MODEL_IDS.values() else "sd-turbo"
     sizes = MODEL_SIZES[s["model"]]
-    s["size"] = str(d.get("size", "")) if str(d.get("size", "")) in sizes else "512"
+    size = str(d.get("size", ""))
+    if size not in sizes:  # ค่าเริ่มของโมเดลนั้น — บางตัวไม่มี 512 (Iris ภาพแตก, วิดีโอใช้ 480/704)
+        size = MODEL_DEFAULTS.get(s["model"], MODEL_DEFAULTS_FALLBACK)["size"]
+        size = "512" if "512" in sizes else size
+    s["size"] = size
     s["ratio"] = d.get("ratio", "") if d.get("ratio", "") in RATIOS else "1:1"
     s["count"] = d.get("count", "") if d.get("count", "") in ("1", "2", "4") else "1"
     if "lora" in d:

@@ -3525,6 +3525,67 @@ def test_restyle_video_invalid():
                 raise AssertionError("เคสผิดควร raise ValueError")
 
 
+def test_cli_models_cover_menu():
+    """โมเดล sd-cli ทุกตัวในเมนูแอปต้องเรียกจาก CLI ได้ (เคยตก moss-sft)."""
+    import os
+    import subprocess
+    import sys
+    from appcore import MODEL_IDS
+    here = os.path.dirname(os.path.abspath(__file__))
+    p = subprocess.run([sys.executable, os.path.join(here, "generate.py"), "--help"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       env=dict(os.environ, PYTHONUTF8="1", COLUMNS="4000"))
+    assert p.returncode == 0, p.stderr
+    choices = p.stdout.split("--model {", 1)[1].split("}", 1)[0].replace("\n", "").replace(" ", "").split(",")
+    missing = [m for m in MODEL_IDS.values() if "comfy" not in m and m.replace(" ", "") not in choices]
+    assert not missing, missing
+
+
+def test_restyle_video_gives_up_on_broken_server():
+    """server พังเฟรมแรก = เลิกลองทันที; เคยใช้ได้แล้วพัง = ให้โอกาสอีกเฟรมเดียว."""
+    import os
+    import subprocess
+    import tempfile
+    import generate
+    from PIL import Image
+    srv = generate.sd_server.SERVER
+    old = (subprocess.run, generate.img2img, generate.resolve_ffmpeg, srv.failures)
+
+    def run_clip(bad):
+        used = []
+
+        def fake_img2img(init_path, prompt="", **kw):
+            i = len(used)
+            used.append(kw["server"])
+            if kw["server"] and i in bad:
+                srv.failures += 1
+            return Image.new("RGB", (8, 8)), 1
+
+        def fake_run(cmd, **kw):
+            if cmd[-1].endswith("frame%05d.png"):
+                for i in range(1, 7):
+                    Image.new("RGB", (8, 8)).save(cmd[-1].replace("%05d", f"{i:05d}"))
+            else:
+                open(cmd[-1], "wb").close()
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as td:
+            src = os.path.join(td, "in.mp4")
+            open(src, "wb").close()
+            generate.img2img, subprocess.run = fake_img2img, fake_run
+            generate.resolve_ffmpeg = lambda: "ffmpeg"
+            try:
+                generate.restyle_video(src, output=os.path.join(td, "o.webm"), seed=1)
+            finally:
+                subprocess.run, generate.img2img, generate.resolve_ffmpeg, srv.failures = old
+        return used
+
+    T, F = True, False
+    assert run_clip(range(6)) == [T, F, F, F, F, F]
+    assert run_clip([2]) == [T] * 6
+    assert run_clip([2, 3]) == [T, T, T, T, F, F]
+
+
 def test_restyle_video_chains_frames_with_fixed_seed():
     import os
     import subprocess
@@ -4247,6 +4308,8 @@ if __name__ == "__main__":
     test_concat_mp4_copy_invalid()
     test_img2vid_extend_comfy_routes()
     test_restyle_video_invalid()
+    test_cli_models_cover_menu()
+    test_restyle_video_gives_up_on_broken_server()
     test_restyle_video_chains_frames_with_fixed_seed()
     test_restyle_video_aac_audio_webm_real()
     test_skip_print_ascii_console()
