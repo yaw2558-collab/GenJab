@@ -52,7 +52,7 @@ AUTO_FILES = {"sdcli-help.txt", ".gitignore", "update.log"}
 # แฟล็ก sd-cli ที่หายไปแล้วยอมได้ (โค้ดมี fallback: face engine / canny ผ่าน PIL)
 OPTIONAL_PREFIXES = ("--ip-adapter", "--image-preprocess")
 # ไฟล์โค้ดที่ประกอบคำสั่ง sd-cli — สแกนหาแฟล็กที่ GenJab ใช้จริง
-FLAG_SOURCES = ("generate.py", "appcore.py", "sd_server.py")
+FLAG_SOURCES = ("generate.py", "model_catalog.py", "appcore.py", "sd_server.py")
 LOG_KEEP_BYTES = 200 * 1024
 DOWNLOAD_SLACK_BYTES = 512 * 1024 * 1024  # เผื่อที่แตกไฟล์ + ไฟล์ชั่วคราว
 

@@ -14,6 +14,7 @@ from PIL.PngImagePlugin import PngInfo
 from generate import (CUSTOM_SDXL_PREFIX, DEFAULT_ENGINE, ENGINES, NO_STYLE, RATIOS,
                       STYLE_PRESETS, alt_engine_tag, list_sdxl_checkpoints,
                       main_engine_label, model_files, rocm_engine_tag)
+from model_catalog import MODEL_DEFAULTS, MODEL_DEFAULTS_FALLBACK, MODEL_IDS, MODEL_SIZES
 
 NAS_OUT_DIR = r"\\192.168.1.51\personal_folder\genjab"
 LOCAL_OUT_DIR = "out"
@@ -28,109 +29,6 @@ ACCENT_HOVER = "#E8933F"
 TITLE_FONT = ("Segoe UI", 26, "bold")
 HEAD_FONT = ("Segoe UI", 12, "bold")
 BODY_FONT = ("Segoe UI", 12)
-MODEL_IDS = {"SD-Turbo (เร็ว ~4 วิ)": "sd-turbo", "SDXL-Turbo (512px เร็ว)": "sdxl-turbo",
-             "SDXL Base (1024px ละเอียด)": "sdxl-base",
-             "Anima Turbo (สวย ~45 วิ)": "anima-turbo",
-             "Anima Base (คมชัด)": "anima-base", "Anima Aesthetic (เน้นสวย)": "anima-aesthetic",
-             "Anima Fwaun v6.0 (flat color)": "anima-fwaun-v6",
-             "Anima Schnitza v2 (style)": "anima-schnitza-v2",
-             "Anima Lumia Turbo (anatomy แสงสวย)": "anima-lumia-turbo",
-             "Anima IcebergMix Turbo": "anima-icebergmix-turbo",
-             "Anima Light Lavender (base 25 steps)": "anima-lavender",
-             "Qwen 2.1 (1024px ช้า ~9 นาที)": "qwen21",
-             "Qwen 2.1 Turbo (1024px เร็ว)": "qwen21-turbo",
-             "Iris 3B (ภาพใหญ่ ช้า)": "iris-3b",
-             "Iris 3B Turbo (4 steps เร็ว)": "iris-turbo",
-             "FLUX.2 Dev 32B (1024px ช้าหนัก)": "flux2-dev",
-             "Fibo 2.0 Turbo (1024px เร็ว)": "fibo2-turbo",
-             "MOSS Image SFT (1024px ~25 steps)": "moss-sft",
-             "Wan2.2 5B (วิดีโอ)": "wan22-5b",
-             "Wan2.2 14B (ComfyUI ภาพขยับคุณภาพ)": "wan22-14b-comfy",
-             "MiniMax-H3 (วิดีโอ ช้ามาก)": "minimax-h3",
-             "MiniMax-H3 Image (1024px)": "minimax-h3-image",
-             "Z-Image Turbo (1024px เร็ว)": "zimage-turbo",
-             "Ernie Image Turbo (1024px เร็ว)": "ernie-turbo",
-             "Boogu Image Turbo (1024px ~3 นาที)": "boogu-turbo",
-             "LLaDA Image Turbo (1024px ~8 นาที RAM 17GB)": "llada-turbo",
-             "Ideogram 4.6 (ตัวหนังสือสวย 12 steps)": "ideogram46",
-             "Juggernaut XL (ComfyUI)": "comfy-juggernaut-xl",
-             "Illustrious XL v1 (ComfyUI)": "comfy-illustrious-xl-v1",
-             "NoobAI XL (ComfyUI)": "comfy-noobai-xl",
-             "SD3.5 Large (ComfyUI)": "comfy-sd35-large",
-             "SD 1.5 (ComfyUI)": "comfy-sd15"}
-MODEL_SIZES = {"sd-turbo": ["256", "512", "768", "1024"],
-               "anima-turbo": ["256", "512", "768", "1024", "1344"],
-               "sdxl-turbo": ["512", "768", "1024"],
-               "sdxl-base": ["512", "768", "1024"],
-               "anima-base": ["256", "512", "768", "1024"],
-               "anima-aesthetic": ["256", "512", "768", "1024"],
-               "anima-fwaun-v6": ["256", "512", "768", "1024", "1344"],
-               "anima-schnitza-v2": ["256", "512", "768", "1024", "1344"],
-               "anima-lumia-turbo": ["256", "512", "768", "1024", "1344"],
-               "anima-icebergmix-turbo": ["256", "512", "768", "1024", "1344"],
-               "anima-lavender": ["256", "512", "768", "1024"],
-               "qwen21": ["512", "768", "1024"],
-               "qwen21-turbo": ["512", "768", "1024"],
-               "iris-3b": ["768", "1024", "1344"],
-               "iris-turbo": ["768", "1024", "1344"],
-               "flux2-dev": ["512", "768", "1024"],
-               "fibo2-turbo": ["512", "768", "1024"],
-               "moss-sft": ["512", "768", "1024"],
-               "wan22-5b": ["256", "480", "704", "1280"],
-               "wan22-14b-comfy": ["480", "704", "832"],
-               "minimax-h3": ["256", "480", "864"],
-               "minimax-h3-image": ["512", "768", "1024"],
-               "zimage-turbo": ["512", "768", "1024"],
-               "ernie-turbo": ["512", "768", "1024"],
-               "boogu-turbo": ["512", "768", "1024"],
-               "llada-turbo": ["512", "768", "1024"],
-               "ideogram46": ["512", "768", "1024"],
-               "comfy-juggernaut-xl": ["256", "512", "768", "1024"],
-               "comfy-illustrious-xl-v1": ["256", "512", "768", "1024"],
-               "comfy-noobai-xl": ["256", "512", "768", "1024"],
-               "comfy-sd35-large": ["512", "768", "1024"],
-               "comfy-sd15": ["256", "512", "768", "1024"]}
-
-
-# ค่าที่ตั้งให้อัตโนมัติตอนเปลี่ยนโมเดล — โมเดลที่ไม่อยู่ในนี้ใช้ FALLBACK (ไม่แตะ CFG)
-MODEL_DEFAULTS = {
-    "anima-base": {"steps": 20, "size": "1024", "cfg": 6.0},
-    "anima-aesthetic": {"steps": 20, "size": "1024", "cfg": 6.0},
-    "anima-turbo": {"steps": 8, "size": "1024", "cfg": 1.0},
-    "anima-fwaun-v6": {"steps": 12, "size": "1024", "cfg": 1.0},
-    "anima-schnitza-v2": {"steps": 12, "size": "1024", "cfg": 1.0},
-    "anima-lumia-turbo": {"steps": 12, "size": "1024", "cfg": 1.0},
-    "anima-icebergmix-turbo": {"steps": 12, "size": "1024", "cfg": 1.0},
-    "anima-lavender": {"steps": 25, "size": "1024", "cfg": 4.0},  # ค่าเริ่มของ Amuse
-    # SDXL-Turbo เทรนที่ 512 — 1024 ได้คนซ้ำ/ตัวเพี้ยน
-    "sdxl-turbo": {"steps": 4, "size": "512", "cfg": 1.0},
-    "sdxl-base": {"steps": 25, "size": "1024", "cfg": 6.0},
-    "qwen21": {"steps": 30, "size": "1024", "cfg": 4.0},
-    "qwen21-turbo": {"steps": 8, "size": "1024", "cfg": 4.0},
-    "iris-3b": {"steps": 30, "size": "1024", "cfg": 4.0},
-    "iris-turbo": {"steps": 4, "size": "1024", "cfg": 1.0},
-    "flux2-dev": {"steps": 20, "size": "1024", "cfg": 1.0},
-    "fibo2-turbo": {"steps": 4, "size": "1024", "cfg": 1.0},
-    "moss-sft": {"steps": 25, "size": "1024", "cfg": 3.0},
-    "zimage-turbo": {"steps": 8, "size": "1024", "cfg": 1.0},
-    "ernie-turbo": {"steps": 8, "size": "1024", "cfg": 1.0},
-    "boogu-turbo": {"steps": 4, "size": "1024", "cfg": 1.0},
-    "llada-turbo": {"steps": 4, "size": "1024", "cfg": 1.0},
-    "ideogram46": {"steps": 12, "size": "1024", "cfg": 1.0},
-    "comfy-juggernaut-xl": {"steps": 8, "size": "512", "cfg": 2.0},
-    "comfy-illustrious-xl-v1": {"steps": 8, "size": "512", "cfg": 2.0},
-    "comfy-noobai-xl": {"steps": 24, "size": "512", "cfg": 4.5},
-    "comfy-sd35-large": {"steps": 20, "size": "1024", "cfg": 4.5},
-    "comfy-sd15": {"steps": 20, "size": "512", "cfg": 7.0},
-    "wan22-5b": {"steps": 30, "size": "704", "cfg": 5.0,
-                 "ratio": "16:9", "frames": "17", "fps": "24"},
-    "wan22-14b-comfy": {"steps": 20, "size": "832", "cfg": 6.0,
-                        "ratio": "16:9", "frames": "49", "fps": "16"},
-    "minimax-h3": {"steps": 20, "size": "480", "cfg": 1.0,
-                   "ratio": "16:9", "frames": "17", "fps": "24"},
-    "minimax-h3-image": {"steps": 6, "size": "1024", "cfg": 1.0},
-}
-MODEL_DEFAULTS_FALLBACK = {"steps": 4, "size": "512"}
 
 
 def custom_sdxl_defaults(stem):

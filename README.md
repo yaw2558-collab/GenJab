@@ -167,6 +167,7 @@ python app.py
 - `test_app.py` — เทส logic ฝั่งแอป (`python test_app.py`)
 - `convert_anima_base.py` — แปลงชื่อ tensor ของ Anima จาก Amuse (`net.*`) ให้ sd-cli อ่านได้ (รันครั้งเดียวต่อโมเดล: ไม่ใส่อะไร = anima-base, `anima-lavender` = Light Lavender)
 - `requirements.txt` — ไลบรารีที่ใช้ (pillow + customtkinter + send2trash)
+- `model_catalog.py` — ตารางโมเดลทั้งหมดที่เดียว (ชื่อเมนู/ขนาด/ค่าเริ่ม/argv เสริม) เพิ่มโมเดลใหม่ที่นี่ แล้วเพิ่มที่หาไฟล์ใน `generate.model_files`
 - `check_updates.py` — เช็กอัพเดตตอนเปิดเครื่อง (git pull + บิลด์ sd-cli ใหม่ + สลับ env) + `test_check_updates.py`
 - `local3d_gen.py` — ท่อทำ 3D ในเครื่องฟรี (TripoSR→Blender ตรวจ/export→เรนเดอร์พรีวิว) + `setup_local3d.py` (ติดตั้ง env ครั้งเดียว) + `blender_3d/` (สคริปต์ bpy 2 ตัว) + `test_local3d.py` (13 เคส mock)
 

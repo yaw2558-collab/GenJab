@@ -15,6 +15,9 @@ import sys
 import threading
 import tempfile
 
+from model_catalog import (LOCAL_MODEL_IDS, MODEL_EXTRA_ARGS, MODEL_FAMILY, MODEL_NEEDS_HELP,
+                           VIDEO_MODELS)
+
 AMUSE_SD_CLI = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Amuse",
                             "RuntimeStableDiffusionCpp", "vulkan", "sd-cli.exe")
 MODEL = os.environ.get("TEXT2IMAGE_MODEL", "")  # ว่าง = หา sd_turbo.safetensors ใน HF cache / models/ เอง
@@ -275,10 +278,6 @@ def main_engine_label():
     return "Amuse (ตัวหลัก)"
 
 
-# โมเดลที่ต้องใช้ keyword เฉพาะใน --help ของ engine — engine ไหนไม่มีใช้โมเดลนี้ไม่ได้
-# (เช่น sdcli-new บิลด์ 9/11/2026 ไม่มี minimax-h3-image; Ideogram 4.6 ต้องใช้บิลด์ 1218+)
-MODEL_NEEDS_HELP = {"minimax-h3-image": "minimax-h3-image", "ideogram46": "Ideogram"}
-
 _ENGINE_HELP_CACHE = {}
 
 
@@ -412,13 +411,6 @@ def resolve_lora(name):
         f"(มี: {', '.join(sorted(found)) or '—'})")
 
 
-# ตระกูลของโมเดล — LoRA ใช้ข้ามตระกูลไม่ได้ (sd-cli ไม่กัน ใส่ให้เงียบ ๆ แล้วรูปเพี้ยน)
-MODEL_FAMILY = {"sd-turbo": "sd2", "sdxl-turbo": "sdxl", "sdxl-base": "sdxl",
-                "anima-turbo": "anima", "anima-base": "anima", "anima-aesthetic": "anima",
-                "anima-fwaun-v6": "anima", "anima-schnitza-v2": "anima",
-                "anima-lumia-turbo": "anima", "anima-icebergmix-turbo": "anima",
-                "anima-lavender": "anima", "llada-turbo": "llada",
-                "zimage-turbo": "zimage", "moss-sft": "moss"}
 _LORA_FAMILY_CACHE = {}
 CUSTOM_SDXL_PREFIX = "sdxl:"
 # Anima ที่ Amuse เก็บแบบชื่อ tensor `net.*` → {id: (ไฟล์ใน Amuse diffusion, ไฟล์ที่แปลงแล้วใน models/)}
@@ -644,7 +636,7 @@ def _server_gen(cli, model, files, prompt, lora_args, negative, w, h, steps, gui
 
     prompt = ตัวที่ผ่าน lora_prompt แล้ว (มีแท็ก) — แยกแท็กออกเป็นฟิลด์ lora ให้ server
     ได้รูปเท่ากับ sd-cli ทุกพิกเซล; กดยกเลิก raise GenerationCancelled."""
-    if model in MODEL_EXTRA_ARGS or model == "flux2-dev":
+    if model in MODEL_EXTRA_ARGS:
         return None
     exe = sd_server.server_exe_for(cli)
     if not exe:
@@ -837,13 +829,6 @@ def apply_gpu_mode(mode):
     return mode
 
 
-# argv เสริมรายโมเดล — เติมท้ายคำสั่ง sd-cli เสมอ (เช่น โมเดลใหญ่เกิน VRAM ต้องรันบน CPU)
-MODEL_EXTRA_ARGS = {"llada-turbo": ["--offload-to-cpu"],  # TE 17.7GB เกิน VRAM 16GB
-                    "minimax-h3-image": ["--offload-to-cpu", "--backend", "cpu", "--sampling-method", "euler", "--sigmas", "minimax-h3-image", "--rng", "cpu", "--flash-attn", "off,diffusion=on", "--vae-tiling"],
-                    "ernie-turbo": ["--sampling-method", "euler"],
-                    "boogu-turbo": ["--sampling-method", "euler"]}
-
-
 def list_sdxl_checkpoints():
     """{ชื่อไฟล์ไม่มีนามสกุล: path} ของ SDXL ไฟล์เดี่ยวที่วางเองใน models/sdxl/ (เช่น RealVisXL, Juggernaut XL)."""
     try:
@@ -893,7 +878,7 @@ def find_model_file(dirs, patterns):
 
 def model_files(name):
     """คืน dict ของไฟล์โมเดล ({m} + ไฟล์เสริม llm/vae/clip_l/clip_g/t5xxl/llm_vision/audio_vae) —
-    รองรับ sd-turbo, sdxl-turbo, sdxl-base, anima-turbo, anima-base, anima-aesthetic, qwen21, qwen21-turbo, iris-3b, iris-turbo, flux2-dev, fibo2-turbo, moss-sft, minimax-h3, minimax-h3-image, wan22-5b, zimage-turbo, ernie-turbo, boogu-turbo, ideogram46."""
+    รองรับทุกตัวใน model_catalog.LOCAL_MODEL_IDS + SDXL ที่วางเอง (sdxl:ชื่อ)."""
     if name == "sd-turbo":
         if MODEL and os.path.isfile(MODEL):
             return {"m": MODEL}
@@ -1199,7 +1184,7 @@ def model_files(name):
         if not m:
             m = amuse_path("diffusion", anima_models[name][0])
     else:
-        raise ValueError(f"โมเดลไม่รู้จัก: {name} (มี: sd-turbo, sdxl-turbo, sdxl-base, anima-turbo, anima-base, anima-aesthetic, qwen21, qwen21-turbo, iris-3b, iris-turbo, flux2-dev, fibo2-turbo, moss-sft, minimax-h3, minimax-h3-image, wan22-5b, zimage-turbo, ernie-turbo, boogu-turbo, ideogram46)")
+        raise ValueError(f"โมเดลไม่รู้จัก: {name} (มี: {', '.join(LOCAL_MODEL_IDS)})")
     f = {"m": m,
          "llm": amuse_path("text_encoder", "Qwen3-0.6B-Q8_0.gguf"),
          "vae": amuse_path("vae", "QwenImage",
@@ -1247,9 +1232,6 @@ def txt2img(prompt, steps=4, guidance=1.0, size=512, seed=None, negative="", mod
         cmd += control_args(cli, model, control, w, h, td)
         cmd += hires_cmd_args(cli, model, hires)
         cmd += _extra_args(files) + MODEL_EXTRA_ARGS.get(model, [])
-        if model == "flux2-dev":
-            # flux2-dev 32B ใส่ VRAM ไม่หมดอยู่แล้ว — offload ไว้ก่อนเสมอ
-            cmd += ["--offload-to-cpu"]
         pv_args, watch = preview_args(cli, td, on_preview)
         p = _run(cmd + pv_args, cancel_event, watch)
         if p.returncode != 0 or not os.path.isfile(out):
@@ -1298,9 +1280,6 @@ def txt2img_batch(prompt, n=2, steps=4, guidance=1.0, size=512, seed=None,
         cmd += control_args(cli, model, control, w, h, td)
         cmd += hires_cmd_args(cli, model, hires)
         cmd += _extra_args(files) + MODEL_EXTRA_ARGS.get(model, [])
-        if model == "flux2-dev":
-            # flux2-dev 32B ใส่ VRAM ไม่หมดอยู่แล้ว — offload ไว้ก่อนเสมอ
-            cmd += ["--offload-to-cpu"]
         p = _run(cmd, cancel_event)
         outs = [os.path.join(td, f"b_{i}.png") for i in range(n)]
         if p.returncode != 0 or not all(os.path.isfile(o) for o in outs):
@@ -1689,9 +1668,6 @@ def img2img(init_path, prompt="", strength=0.6, steps=4, guidance=1.0, size=512,
         if negative:
             cmd += ["-n", negative]
         cmd += _extra_args(files) + MODEL_EXTRA_ARGS.get(model, [])
-        if model == "flux2-dev":
-            # flux2-dev 32B ใส่ VRAM ไม่หมดอยู่แล้ว — offload ไว้ก่อนเสมอ
-            cmd += ["--offload-to-cpu"]
         pv_args, watch = preview_args(cli, td, on_preview)
         p = _run(cmd + pv_args, cancel_event, watch)
         if p.returncode != 0 or not os.path.isfile(out):
@@ -1869,7 +1845,6 @@ def upscale(src_path, upscaler=None, repeats=1, cancel_event=None, engine=None):
         return img
 
 
-VIDEO_MODELS = ("minimax-h3", "wan22-5b")
 
 # ค่าเริ่มตาม DefaultOptions ในเทมเพลตของ Amuse (Templates.json)
 VIDEO_DEFAULTS = {
@@ -2574,9 +2549,7 @@ def main():
     ap.add_argument("--mask-feather", type=float, default=0,
                     help="เบลอขอบมาสก์กี่พิกเซล (เฉพาะ --outpaint)")
     ap.add_argument("--model", default="sd-turbo",
-                    choices=["sd-turbo", "sdxl-turbo", "sdxl-base", "anima-turbo", "anima-base", "anima-aesthetic",
-                    "anima-fwaun-v6", "anima-schnitza-v2", "anima-lumia-turbo", "anima-icebergmix-turbo", "anima-lavender",
-                    "qwen21", "qwen21-turbo", "iris-3b", "iris-turbo", "flux2-dev", "fibo2-turbo", "moss-sft", "minimax-h3", "minimax-h3-image", "wan22-5b", "zimage-turbo", "llada-turbo", "ernie-turbo", "boogu-turbo", "ideogram46"]
+                    choices=LOCAL_MODEL_IDS
                     + [CUSTOM_SDXL_PREFIX + s for s in list_sdxl_checkpoints()])
     ap.add_argument("--hires", type=float, nargs="?", const=HIRES_SCALE, default=None,
                     help=f"hires-fix เจนสองรอบให้คมขึ้น ใส่ตัวคูณได้ (ค่าเริ่ม {HIRES_SCALE}, เฉพาะเจนจากข้อความ)")
