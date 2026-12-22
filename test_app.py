@@ -1274,6 +1274,75 @@ def test_video_results_keep_canvas_displayable():
         assert ns.current_img is not None and ns.img_name.cfg.get("text") == "new.png", label
 
 
+def test_model_menu_missing_tag():
+    import appcore
+    from appcore import MISSING_TAG, MODEL_IDS, build_model_menu, model_id, model_label
+    try:
+        labels = build_model_menu(ready=lambda mid: mid != "flux2-dev")
+        assert len(labels) == len(MODEL_IDS)
+        flux = next(k for k, v in MODEL_IDS.items() if v == "flux2-dev")
+        assert flux + MISSING_TAG in labels and flux not in labels
+        assert model_id(flux + MISSING_TAG) == "flux2-dev"
+        assert model_id(flux) == "flux2-dev"
+        assert model_label("flux2-dev") == flux + MISSING_TAG
+        assert model_label("anima-turbo") == "Anima Turbo (สวย ~45 วิ)"
+        assert model_id("ไม่มีชื่อนี้") == "sd-turbo"
+    finally:
+        appcore._MENU_LABELS.clear()
+    assert model_label("flux2-dev") == flux  # ยังไม่สร้างเมนู → ป้ายเดิม
+
+
+def test_model_ready_comfy_and_missing():
+    import appcore
+    from appcore import model_ready
+    assert model_ready("comfy-sd15") and model_ready("wan22-14b-comfy")
+    real = appcore.model_files
+    try:
+        def boom(mid):
+            raise FileNotFoundError("x")
+        appcore.model_files = boom
+        assert not model_ready("flux2-dev")
+        appcore.model_files = lambda mid: {"m": __file__}
+        assert model_ready("sd-turbo")
+        appcore.model_files = lambda mid: {"m": __file__, "vae": "C:/nope/vae.safetensors"}
+        assert not model_ready("sd-turbo")
+    finally:
+        appcore.model_files = real
+
+
+def test_on_model_change_warns_missing():
+    import types
+    from app import App, MISSING_TAG
+
+    class W:
+        def __init__(self, v=None):
+            self.v = v
+            self.cfg = {}
+        def set(self, v):
+            self.v = v
+        def get(self):
+            return self.v
+        def configure(self, **kw):
+            self.cfg.update(kw)
+
+    ns = types.SimpleNamespace(size=W(), steps=W(), steps_val=W(), cfg=W(3.3), cfg_val=W(),
+                               ratio=W("1:1"), frames=W("9"), fps=W("16"), size_label=W(),
+                               lora=W("(ไม่ใช้)"), status=W(), _apply_mode=lambda: None)
+    App.on_model_change(ns, "FLUX.2 Dev 32B (1024px ช้าหนัก)" + MISSING_TAG)
+    assert "ไม่ครบ" in ns.status.cfg["text"]
+    assert ns.size.cfg["values"] == ["512", "768", "1024"]
+
+
+def test_lora_menu_hides_epochs():
+    from appcore import is_epoch_lora, lora_menu_names
+    names = ["anima-bolly-r5", "anima-bolly-r5-000002", "anima-bolly-r5-000004",
+             "flux-ada", "ganjad-style-sdxl-000002", "my-lora-v2"]
+    assert is_epoch_lora("anima-bolly-r5-000006") and not is_epoch_lora("anima-bolly-r5")
+    assert lora_menu_names(names) == ["anima-bolly-r5", "flux-ada", "my-lora-v2"]
+    assert lora_menu_names(names, keep="anima-bolly-r5-000004") == [
+        "anima-bolly-r5", "anima-bolly-r5-000004", "flux-ada", "my-lora-v2"]
+
+
 if __name__ == "__main__":
     test_next_path_empty_dir()
     test_next_path_skips_existing()
@@ -1335,4 +1404,8 @@ if __name__ == "__main__":
     test_on_model_change_comfy_strips_flux_lora()
     test_engine3d_setting()
     test_video_results_keep_canvas_displayable()
+    test_model_menu_missing_tag()
+    test_model_ready_comfy_and_missing()
+    test_on_model_change_warns_missing()
+    test_lora_menu_hides_epochs()
     print("app logic OK")

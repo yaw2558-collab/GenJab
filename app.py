@@ -13,12 +13,12 @@ from send2trash import send2trash
 # บางชื่อ (OUT_DIR, default_settings, ...) import ไว้ให้ test_app.py / โค้ดเดิมที่เรียกผ่าน app
 from appcore import (flatten_alpha, ACCENT, ACCENT_HOVER, BODY_FONT, DEFAULT_PROMPT, EXTEND_DURATIONS, FLOW_EXPORT_SUBDIR,
                      FLOW_URL, GALLERY_LIMIT, HEAD_FONT, KINOLOCAL_EXPORT_SUBDIR, KINOLOCAL_URL,
-                     MODE_CONVERT, MODE_TXT, NO_UPSCALER,
+                     MISSING_TAG, MODE_CONVERT, MODE_TXT, NO_UPSCALER,
                      MODEL_DEFAULTS, MODEL_DEFAULTS_FALLBACK, MODEL_IDS, MODEL_SIZES,
                      LOCAL_OUT_DIR, NAS_OUT_DIR, OUT_DIR, TITLE_FONT, copy_to_flow, copy_to_kinolocal,
                      ctk_image_size, default_settings,
-                     engine_id, engine_label, fit_size, gen_params, load_gallery_thumbs, load_out_dir,
-                     load_settings, next_path, next_paths, next_vid_path,
+                     build_model_menu, engine_id, engine_label, fit_size, gen_params, load_gallery_thumbs, load_out_dir,
+                     load_settings, lora_menu_names, model_id, model_label, next_path, next_paths, next_vid_path,
                      next_vid_paths, normalize_settings, params_to_settings,
                      read_params, save_out_dir, save_png, save_settings, unique_path)
 from generate import (DEFAULT_ENGINE, HIRES_SCALE, I2V_MODELS, supports_hires, IP_ADAPTER_MODELS, NO_STYLE, RATIOS, face_engine, supports_ip_adapter,
@@ -257,7 +257,7 @@ class App(ctk.CTk):
         self.negative.pack(fill="x", padx=16, pady=(0, 8))
 
         ctk.CTkLabel(setup, text="โมเดล", font=HEAD_FONT).pack(anchor="w", padx=16)
-        self.model = ctk.CTkOptionMenu(setup, values=list(MODEL_IDS), command=self.on_model_change,
+        self.model = ctk.CTkOptionMenu(setup, values=build_model_menu(), command=self.on_model_change,
                                        font=BODY_FONT, width=268)
         self.model.pack(padx=16, pady=(0, 8))
 
@@ -302,7 +302,7 @@ class App(ctk.CTk):
 
         ctk.CTkLabel(setup, text="LoRA (ต้องตรงรุ่นโมเดล)", font=HEAD_FONT).pack(anchor="w", padx=16)
         try:
-            lora_names = sorted(list_loras())
+            lora_names = lora_menu_names(list_loras(), keep=load_settings().get("lora"))
         except OSError:
             lora_names = []
         self.lora = ctk.CTkOptionMenu(setup, values=["(ไม่ใช้)"] + lora_names,
@@ -458,7 +458,7 @@ class App(ctk.CTk):
         return {
             "prompt": self.prompt.get("1.0", "end").strip(),
             "negative": self.negative.get("1.0", "end").strip(),
-            "model": MODEL_IDS.get(self.model.get(), "sd-turbo"),
+            "model": model_id(self.model.get()),
             "size": self.size.get(),
             "ratio": self.ratio.get(),
             "count": self.count.get(),
@@ -494,9 +494,7 @@ class App(ctk.CTk):
         self.prompt.insert("1.0", s["prompt"])
         self.negative.delete("1.0", "end")
         self.negative.insert("1.0", s["negative"])
-        label = next((k for k, v in MODEL_IDS.items() if v == s["model"]),
-                     list(MODEL_IDS)[0])
-        self.model.set(label)
+        self.model.set(model_label(s["model"]))
         self.size.configure(values=MODEL_SIZES[s["model"]])
         self.size.set(s["size"])
         self.ratio.set(s["ratio"])
@@ -571,7 +569,10 @@ class App(ctk.CTk):
         self.cfg_val.configure(text=f"{float(v):.1f}")
 
     def on_model_change(self, choice):
-        mid = MODEL_IDS.get(choice, "sd-turbo")
+        mid = model_id(choice)
+        if str(choice).endswith(MISSING_TAG):
+            self.status.configure(text="โมเดลนี้ไฟล์ยังไม่ครบ — โหลดใน Amuse หรือวางไฟล์ใน models/ "
+                                       "ก่อน ไม่งั้นกดเจนจะ error")
         self.size.configure(values=MODEL_SIZES[mid])
         d = MODEL_DEFAULTS.get(mid, MODEL_DEFAULTS_FALLBACK)
         self.steps.set(d["steps"])
@@ -649,7 +650,7 @@ class App(ctk.CTk):
         else:
             self.convert_frame.pack_forget()
             self.control_frame.pack(fill="x", padx=16, pady=(0, 8), before=self.size_label)
-        mid = MODEL_IDS.get(self.model.get(), "sd-turbo")
+        mid = model_id(self.model.get())
         if mid in VIDEO_MODELS:
             self.btn.configure(text="เจนวิดีโอ")
         else:
@@ -755,7 +756,7 @@ class App(ctk.CTk):
         seed_txt = self.seed.get().strip()
         seed = int(seed_txt) if seed_txt.lstrip("-").isdigit() else None
         negative = self.negative.get("1.0", "end").strip()
-        model = MODEL_IDS.get(self.model.get(), "sd-turbo")
+        model = model_id(self.model.get())
         engine = engine_id(self.engine.get())
         face_note = ""
         ratio = self.ratio.get()
@@ -910,7 +911,7 @@ class App(ctk.CTk):
         if not prompt:
             messagebox.showwarning("เตือน", "พิมพ์คำบรรยายก่อน (บอกด้วยว่าอยากให้อะไรขยับ)")
             return
-        model = MODEL_IDS.get(self.model.get(), "sd-turbo")
+        model = model_id(self.model.get())
         if model not in I2V_MODELS:
             messagebox.showwarning("เตือน", "ทำภาพขยับได้เฉพาะโมเดลวิดีโอ (Wan2.2 5B / Wan2.2 14B ComfyUI) — เปลี่ยนโมเดลก่อน")
             return
@@ -1006,7 +1007,7 @@ class App(ctk.CTk):
 
     def on_restyle(self):
         prompt = self.prompt.get("1.0", "end").strip()
-        model = MODEL_IDS.get(self.model.get(), "sd-turbo")
+        model = model_id(self.model.get())
         if model in VIDEO_MODELS or model.startswith("comfy-"):
             messagebox.showwarning("เตือน", "restyle ใช้โมเดลรูปเท่านั้น — เปลี่ยนเป็น SD-Turbo/SDXL/Anima ก่อน")
             return

@@ -392,6 +392,8 @@ def ensure_gitignore(entries):
             have = set(ln.strip() for ln in fh)
     except OSError:
         have = set()
+    if "sdcli-*/" in have:  # glob คลุมทุกบิลด์แล้ว ไม่ต้องเติมรายรุ่น
+        have |= {e for e in entries if e.startswith("sdcli-")}
     new = [e for e in entries if e not in have]
     if new:
         with open(GITIGNORE_PATH, "a", encoding="utf-8") as fh:
