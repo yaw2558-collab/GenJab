@@ -272,7 +272,7 @@ class App(ctk.CTk):
         self.keep_model.select()
         self.keep_model.pack(anchor="w", padx=16, pady=(0, 8))
         self.hires = ctk.CTkCheckBox(
-            setup, text=f"hires-fix เจนสองรอบ คมขึ้น (ใหญ่ {HIRES_SCALE:g} เท่า · ช้าลง)", font=BODY_FONT)
+            setup, text=f"hires-fix คมขึ้น ใหญ่ {HIRES_SCALE:g} เท่า (ช้าลง)", font=BODY_FONT)
         self.hires.pack(anchor="w", padx=16, pady=(0, 8))
 
         self.size_label = ctk.CTkLabel(setup, text="ขนาดรูป (ด้านยาว)", font=HEAD_FONT)
