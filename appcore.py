@@ -3,6 +3,7 @@
 แยกจาก app.py ให้เทส/แก้ได้โดยไม่ต้องเปิด GUI — app.py import ชื่อพวกนี้กลับไปใช้ต่อ."""
 import json
 import os
+import re
 import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +13,7 @@ from PIL.PngImagePlugin import PngInfo
 
 from generate import (CUSTOM_SDXL_PREFIX, DEFAULT_ENGINE, ENGINES, NO_STYLE, RATIOS,
                       STYLE_PRESETS, alt_engine_tag, list_sdxl_checkpoints,
-                      main_engine_label, rocm_engine_tag)
+                      main_engine_label, model_files, rocm_engine_tag)
 
 NAS_OUT_DIR = r"\\192.168.1.51\personal_folder\genjab"
 LOCAL_OUT_DIR = "out"
@@ -152,6 +153,56 @@ def _add_custom_sdxl():
 
 
 _add_custom_sdxl()
+
+
+# ป้ายต่อท้ายชื่อในเมนูเมื่อไฟล์โมเดลยังไม่ครบ — เลือกได้เหมือนเดิม แต่รู้ก่อนกดเจน
+MISSING_TAG = " · ยังไม่มีไฟล์"
+_MENU_LABELS = {}  # id → ป้ายที่โชว์จริงในเมนู (เติมโดย build_model_menu)
+
+
+def model_ready(mid):
+    """ไฟล์ของโมเดลอยู่ครบไหม — โมเดลฝั่ง ComfyUI ถือว่าพร้อม (ไฟล์อยู่ที่เซิร์ฟเวอร์)."""
+    if "comfy" in mid:
+        return True
+    try:
+        files = model_files(mid)
+    except (FileNotFoundError, RuntimeError, ValueError, OSError):
+        return False
+    return all(os.path.isfile(p) for p in files.values() if isinstance(p, str) and p)
+
+
+def build_model_menu(ready=model_ready):
+    """คืนรายการป้ายเมนูโมเดล (ตัวที่ไฟล์ไม่ครบต่อ MISSING_TAG) และจำไว้ให้ model_label ใช้."""
+    _MENU_LABELS.clear()
+    for label, mid in MODEL_IDS.items():
+        _MENU_LABELS[mid] = label if ready(mid) else label + MISSING_TAG
+    return list(_MENU_LABELS.values())
+
+
+def model_id(label, default="sd-turbo"):
+    """ป้ายเมนู (มีหรือไม่มี MISSING_TAG) → id โมเดล."""
+    label = str(label or "")
+    if label.endswith(MISSING_TAG):
+        label = label[:-len(MISSING_TAG)]
+    return MODEL_IDS.get(label, default)
+
+
+def model_label(mid):
+    """id → ป้ายที่ตรงกับเมนูจริง — ยังไม่สร้างเมนูหรือ id ไม่รู้จัก คืนป้ายตัวแรก."""
+    if mid in _MENU_LABELS:
+        return _MENU_LABELS[mid]
+    return next((k for k, v in MODEL_IDS.items() if v == mid), list(MODEL_IDS)[0])
+
+
+def is_epoch_lora(name):
+    """LoRA จุดเซฟกลางทางของ kohya (ชื่อลงท้าย -000002 ฯลฯ)."""
+    return re.search(r"-\d{6}$", name) is not None
+
+
+def lora_menu_names(names, keep=None):
+    """เรียงชื่อ LoRA สำหรับเมนู — ซ่อนจุดเซฟกลางทาง ยกเว้นตัวที่ระบุใน keep (เช่นตัวที่จำไว้)."""
+    return sorted(n for n in names if not is_epoch_lora(n) or n == keep)
+
 
 NO_UPSCALER = "(ยังไม่มีโมเดลขยายรูป)"
 MODE_TXT = "เจนรูป"
