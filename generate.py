@@ -1212,10 +1212,12 @@ def model_files(name):
 
 def txt2img(prompt, steps=4, guidance=1.0, size=512, seed=None, negative="", model="sd-turbo",
             ratio="1:1", width=None, height=None, lora=None, lora_strength=1.0,
-            cancel_event=None, engine=None, on_preview=None, server=False, control=None):
+            cancel_event=None, engine=None, on_preview=None, server=False, control=None,
+            hires=None):
     """เจนรูป คืน (PIL Image, seed ที่ใช้จริง) — ไม่ส่ง seed มาสุ่มให้เองทุกครั้ง.
 
     control = {image, type, strength, net?} คุมโครงรูปด้วย ControlNet (SDXL, ใช้ sd-cli เสมอ).
+    hires = ตัวคูณขนาดรอบสอง (เช่น 1.5) เจนซ้ำให้คมขึ้น — ใช้ sd-cli เสมอ.
 
     on_preview(PIL Image) = ดูรูประหว่างเจนทีละ step (เรียกจากเธรดที่เจน ไม่ใช่เธรด Tk).
     server=True = โหลดโมเดลค้างไว้ใน sd-server (รูปถัดไปเร็วขึ้น ไม่มีภาพระหว่างเจน) — ใช้ไม่ได้ถอยไป sd-cli."""
@@ -1225,7 +1227,7 @@ def txt2img(prompt, steps=4, guidance=1.0, size=512, seed=None, negative="", mod
         seed = random.randint(0, 2**31 - 1)
     files = model_files(model)
     w, h = resolve_size(size, ratio, width, height)
-    if server and not control:
+    if server and not control and not hires:
         sp, sl = lora_prompt(prompt, lora, lora_strength)
         imgs = _server_gen(cli, model, files, sp, sl, negative, w, h, steps, guidance, seed,
                            cancel_event=cancel_event)
@@ -1243,6 +1245,7 @@ def txt2img(prompt, steps=4, guidance=1.0, size=512, seed=None, negative="", mod
         if negative:
             cmd += ["-n", negative]
         cmd += control_args(cli, model, control, w, h, td)
+        cmd += hires_cmd_args(cli, model, hires)
         cmd += _extra_args(files) + MODEL_EXTRA_ARGS.get(model, [])
         if model == "flux2-dev":
             # flux2-dev 32B ใส่ VRAM ไม่หมดอยู่แล้ว — offload ไว้ก่อนเสมอ
@@ -1268,7 +1271,7 @@ def _batch_seeds(seed, n):
 def txt2img_batch(prompt, n=2, steps=4, guidance=1.0, size=512, seed=None,
                   negative="", model="sd-turbo", ratio="1:1", width=None, height=None,
                   lora=None, lora_strength=1.0, cancel_event=None, engine=None, server=False,
-                  control=None):
+                  control=None, hires=None):
     """เจนทีเดียว n รูป (โหลดโมเดลครั้งเดียว) คืน [(PIL Image, seed)] — seed ต่อกันทีละรูป (server ดู txt2img)."""
     from PIL import Image
     if n < 1:
@@ -1278,7 +1281,7 @@ def txt2img_batch(prompt, n=2, steps=4, guidance=1.0, size=512, seed=None,
     prompt, lora_args = lora_prompt(prompt, lora, lora_strength)
     files = model_files(model)
     w, h = resolve_size(size, ratio, width, height)
-    if server and not control:
+    if server and not control and not hires:
         imgs = _server_gen(cli, model, files, prompt, lora_args, negative, w, h, steps, guidance,
                            seeds[0], n=n, cancel_event=cancel_event)
         if imgs:
@@ -1293,6 +1296,7 @@ def txt2img_batch(prompt, n=2, steps=4, guidance=1.0, size=512, seed=None,
         if negative:
             cmd += ["-n", negative]
         cmd += control_args(cli, model, control, w, h, td)
+        cmd += hires_cmd_args(cli, model, hires)
         cmd += _extra_args(files) + MODEL_EXTRA_ARGS.get(model, [])
         if model == "flux2-dev":
             # flux2-dev 32B ใส่ VRAM ไม่หมดอยู่แล้ว — offload ไว้ก่อนเสมอ
@@ -1808,6 +1812,27 @@ def hires_args(hires=False, hires_upscaler="Latent", hires_scale=2.0,
     if hires_steps is not None:
         args += ["--hires-steps", str(int(hires_steps))]
     return args
+
+
+# iris ทำงานบนพิกเซลตรง ๆ (ไม่มี latent ให้ขยาย) — วิดีโอ/ComfyUI ไม่ผ่านทางนี้อยู่แล้ว
+HIRES_SCALE = 1.5  # 1024 → 1536 (2 เท่ากิน VRAM เกินการ์ด 16GB ในหลายโมเดล)
+
+
+def supports_hires(model):
+    """โมเดลนี้ใช้ hires-fix (เจนสองรอบ) ได้ไหม."""
+    m = str(model)
+    return not (m in VIDEO_MODELS or m in I2V_MODELS or m.startswith(("comfy-", "iris-")))
+
+
+def hires_cmd_args(cli, model, hires):
+    """argv hires ของ txt2img — hires = ตัวคูณขนาด (None/0 = ไม่ใช้); ใช้ไม่ได้ raise."""
+    if not hires:
+        return []
+    if not supports_hires(model):
+        raise ValueError(f"โมเดล {model} ใช้ hires-fix ไม่ได้")
+    if not engine_has(cli, "--hires-scale"):
+        raise RuntimeError(f"engine {path_tag(cli)} ไม่มี --hires — สลับ engine หรือเอาติ๊ก hires-fix ออก")
+    return hires_args(True, hires_scale=hires)
 
 
 def upscale(src_path, upscaler=None, repeats=1, cancel_event=None, engine=None):
@@ -2553,6 +2578,8 @@ def main():
                     "anima-fwaun-v6", "anima-schnitza-v2", "anima-lumia-turbo", "anima-icebergmix-turbo", "anima-lavender",
                     "qwen21", "qwen21-turbo", "iris-3b", "iris-turbo", "flux2-dev", "fibo2-turbo", "moss-sft", "minimax-h3", "minimax-h3-image", "wan22-5b", "zimage-turbo", "llada-turbo", "ernie-turbo", "boogu-turbo", "ideogram46"]
                     + [CUSTOM_SDXL_PREFIX + s for s in list_sdxl_checkpoints()])
+    ap.add_argument("--hires", type=float, nargs="?", const=HIRES_SCALE, default=None,
+                    help=f"hires-fix เจนสองรอบให้คมขึ้น ใส่ตัวคูณได้ (ค่าเริ่ม {HIRES_SCALE}, เฉพาะเจนจากข้อความ)")
     ap.add_argument("--count", type=int, default=1, help="จำนวนรูป/คลิปต่อครั้ง (รูปโหลดโมเดลครั้งเดียว)")
     ap.add_argument("--backend", default="sd-cli", choices=["sd-cli", "comfy"],
                     help="เอนจินเจนรูป (comfy = ComfyUI server ผ่าน API)")
@@ -2571,6 +2598,8 @@ def main():
                     help=f"engine sd-cli: amuse = ของ Amuse, alt = บิลด์สำรอง ({alt_engine_tag()}) "
                     f"(ค่าเริ่ม {DEFAULT_ENGINE})")
     args = ap.parse_args()
+    if args.hires and (args.init_img or args.backend == "comfy" or args.model in VIDEO_MODELS):
+        ap.error("--hires ใช้ได้เฉพาะเจนรูปจากข้อความผ่าน sd-cli")
     if args.init_img:
         os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
         prompt, negative = apply_style(args.prompt, args.negative, args.style)
@@ -2710,7 +2739,8 @@ def main():
                                 size=args.size, guidance=args.cfg, negative=args.negative,
                                 model=args.model, ratio=args.ratio, lora=args.lora,
                                 lora_strength=args.lora_strength,
-                                width=args.width, height=args.height, engine=args.engine)
+                                width=args.width, height=args.height, engine=args.engine,
+                                hires=args.hires)
         base, ext = os.path.splitext(args.output)
         for i, (img, seed) in enumerate(results):
             path = f"{base}_{i}{ext}"
@@ -2721,7 +2751,8 @@ def main():
                         lora_strength=args.lora_strength,
                         size=args.size, guidance=args.cfg, negative=args.negative,
                         model=args.model, ratio=args.ratio,
-                        width=args.width, height=args.height, engine=args.engine)
+                        width=args.width, height=args.height, engine=args.engine,
+                        hires=args.hires)
     img.save(args.output)
     print("saved:", args.output, "seed:", seed)
 

@@ -2653,6 +2653,51 @@ def test_hires_args():
             generate.UPSCALE_DIR = old
 
 
+def test_hires_txt2img():
+    """hires ต้องข้าม server ไปใช้ sd-cli พร้อม argv ครบ (เดี่ยว+ชุด), iris/วิดีโอ/engine เก่าต้องแจ้ง error."""
+    import subprocess
+    import generate
+    from PIL import Image
+    names = ("sd_cli_for", "model_files", "_run", "_server_gen", "engine_has")
+    old = {k: getattr(generate, k) for k in names}
+    cmds = []
+
+    def fake_run(cmd, *a, **k):
+        cmds.append(cmd)
+        out = cmd[cmd.index("-o") + 1]
+        for i in range(2):
+            Image.new("RGB", (8, 8)).save(out.replace("%d", str(i)))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def no_server(*a, **k):
+        raise AssertionError("hires ต้องไม่ผ่าน server")
+
+    def fails(fn, exc):
+        try:
+            fn()
+        except exc:
+            return
+        raise AssertionError(f"ควร raise {exc}")
+
+    generate.sd_cli_for = lambda e=None, m=None: "sd-cli.exe"
+    generate.model_files = lambda m: {"m": "x"}
+    generate._run, generate._server_gen = fake_run, no_server
+    generate.engine_has = lambda c, k: True
+    try:
+        generate.txt2img("p", model="sdxl-base", hires=1.5, server=True)
+        generate.txt2img_batch("p", n=2, model="sdxl-base", hires=1.5, server=True)
+        for cmd in cmds:
+            assert "--hires" in cmd and cmd[cmd.index("--hires-scale") + 1] == "1.5", cmd
+        generate.txt2img("p", model="sdxl-base")
+        assert "--hires" not in cmds[-1]
+        fails(lambda: generate.txt2img("p", model="iris-turbo", hires=1.5), ValueError)
+        generate.engine_has = lambda c, k: False
+        fails(lambda: generate.txt2img("p", model="sdxl-base", hires=1.5), RuntimeError)
+    finally:
+        for k, v in old.items():
+            setattr(generate, k, v)
+
+
 def test_backend_args():
     import os
     import subprocess
@@ -4280,6 +4325,7 @@ if __name__ == "__main__":
     test_upscale_argv_and_failures()
     test_list_upscalers_amuse_dir()
     test_hires_args()
+    test_hires_txt2img()
     test_backend_args()
     test_gpu_mode_helpers()
     test_preview_and_metadata()

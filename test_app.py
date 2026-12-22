@@ -227,6 +227,42 @@ def test_load_gallery_thumbs():
         assert load_gallery_thumbs([]) == []
 
 
+def test_remove_bg_flow():
+    """ปุ่มตัดพื้นหลัง: เซฟ _nobg.png โปร่งใส+ค่าเดิม, ยกเลิกแล้วไม่เซฟ, โชว์ไม่เห็นพื้นเดิม."""
+    import tempfile
+    import threading
+    import types
+    import bg_remove
+    from PIL import Image
+    from app import App
+    from appcore import flatten_alpha, load_gallery_thumbs, read_params, save_png
+    old = bg_remove.remove_bg
+    cut = Image.new("RGBA", (8, 8), (255, 0, 0, 0))
+    bg_remove.remove_bg = lambda src: cut
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            src = os.path.join(td, "pic001.png")
+            save_png(Image.new("RGB", (8, 8), (255, 0, 0)), src, {"prompt": "cat"})
+            got = []
+            ns = types.SimpleNamespace(out_dir=td, after=lambda ms, fn, *a: got.append((fn, a)),
+                                       show_remove_bg_result="done", show_cancelled="cancel",
+                                       show_error="error")
+            App.work_remove_bg(ns, src, threading.Event())
+            out = os.path.join(td, "pic001_nobg.png")
+            assert got[0][0] == "done" and got[0][1][1] == out, got
+            with Image.open(out) as im:
+                assert im.mode == "RGBA" and im.getpixel((0, 0))[3] == 0
+                assert flatten_alpha(im).getpixel((0, 0)) == (72, 72, 72)
+            assert load_gallery_thumbs([out])[0][1].getpixel((0, 0)) == (72, 72, 72)
+            assert read_params(out)["prompt"] == "cat"
+            ev = threading.Event()
+            ev.set()
+            App.work_remove_bg(ns, src, ev)
+            assert got[1][0] == "cancel" and len(os.listdir(td)) == 2, got
+    finally:
+        bg_remove.remove_bg = old
+
+
 def test_load_gallery_thumbs_cache_and_order():
     """รูปที่ไม่เปลี่ยนใช้ภาพย่อเดิม (ไม่เปิดไฟล์ซ้ำ), ไฟล์ที่ถูกเขียนทับต้องย่อใหม่, ลำดับตาม paths."""
     import tempfile
@@ -340,7 +376,8 @@ FULL_SETTINGS = {"prompt": "a cat astronaut", "negative": "blurry",
                  "style": "สงกรานต์", "strength": 0.6,
                  "keep_face": True, "face_strength": 0.7, "upscaler": "RealESRGAN_x4plus", "extend_secs": "5",
                  "engine": "alt", "engine3d": "meshy",
-                 "keep_model": False, "translate_local": False, "npu_translate": False}
+                 "keep_model": False, "translate_local": False, "npu_translate": False,
+                 "hires": True}
 
 
 def test_settings_roundtrip():
@@ -432,7 +469,7 @@ def test_collect_settings_maps_widgets():
         keep_face=Get(1), face_strength=Get(0.7),
         upscaler_menu=Get("RealESRGAN_x4plus"), extend_secs=Get("5"),
         engine=Get(engine_label("amuse")), engine3d_menu=Get("Meshy API (เสีย credits)"),
-        keep_model=Get(1), translate_local=Get(0), npu_translate=Get(1))
+        keep_model=Get(1), translate_local=Get(0), npu_translate=Get(1), hires=Get(1))
     assert App.collect_settings(self) == {
         "prompt": "a cat", "negative": "blurry", "model": "anima-turbo",
         "size": "1024", "ratio": "9:16", "count": "4", "lora": "some-lora",
@@ -441,7 +478,7 @@ def test_collect_settings_maps_widgets():
         "style": "สงกรานต์", "strength": 0.6,
         "keep_face": True, "face_strength": 0.7, "upscaler": "RealESRGAN_x4plus", "extend_secs": "5",
         "engine": "amuse", "engine3d": "meshy",
-        "keep_model": True, "translate_local": False, "npu_translate": True}
+        "keep_model": True, "translate_local": False, "npu_translate": True, "hires": True}
 
 
 def test_engine_labels_roundtrip():
@@ -521,7 +558,7 @@ def test_restore_settings_applies():
             keep_face=W(), face_strength=W(0.6), face_strength_val=W(), extend_secs=W(),
             engine=W(), _engine_labels=[engine_label("amuse"), engine_label("alt")],
             engine3d_menu=W(), _engine3d_labels=["3D ในเครื่อง (ฟรี)", "Meshy API (เสีย credits)"],
-            keep_model=W(), translate_local=W(), npu_translate=W(),
+            keep_model=W(), translate_local=W(), npu_translate=W(), hires=W(),
             _lora_names=["(ไม่ใช้)", "my-lora"])
         ns._apply_mode = types.MethodType(App._apply_mode, ns)
         ns._restore_engine3d = types.MethodType(App._restore_engine3d, ns)
@@ -1253,6 +1290,7 @@ if __name__ == "__main__":
     test_ctk_image_size()
     test_load_gallery_thumbs()
     test_load_gallery_thumbs_cache_and_order()
+    test_remove_bg_flow()
     test_apply_out_dir()
     test_app_batch_wired()
     test_settings_roundtrip()

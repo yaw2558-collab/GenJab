@@ -11,7 +11,7 @@ from PIL import Image
 from send2trash import send2trash
 
 # บางชื่อ (OUT_DIR, default_settings, ...) import ไว้ให้ test_app.py / โค้ดเดิมที่เรียกผ่าน app
-from appcore import (ACCENT, ACCENT_HOVER, BODY_FONT, DEFAULT_PROMPT, EXTEND_DURATIONS, FLOW_EXPORT_SUBDIR,
+from appcore import (flatten_alpha, ACCENT, ACCENT_HOVER, BODY_FONT, DEFAULT_PROMPT, EXTEND_DURATIONS, FLOW_EXPORT_SUBDIR,
                      FLOW_URL, GALLERY_LIMIT, HEAD_FONT, KINOLOCAL_EXPORT_SUBDIR, KINOLOCAL_URL,
                      MODE_CONVERT, MODE_TXT, NO_UPSCALER,
                      MODEL_DEFAULTS, MODEL_DEFAULTS_FALLBACK, MODEL_IDS, MODEL_SIZES,
@@ -21,7 +21,7 @@ from appcore import (ACCENT, ACCENT_HOVER, BODY_FONT, DEFAULT_PROMPT, EXTEND_DUR
                      load_settings, next_path, next_paths, next_vid_path,
                      next_vid_paths, normalize_settings, params_to_settings,
                      read_params, save_out_dir, save_png, save_settings, unique_path)
-from generate import (DEFAULT_ENGINE, I2V_MODELS, IP_ADAPTER_MODELS, NO_STYLE, RATIOS, face_engine, supports_ip_adapter,
+from generate import (DEFAULT_ENGINE, HIRES_SCALE, I2V_MODELS, supports_hires, IP_ADAPTER_MODELS, NO_STYLE, RATIOS, face_engine, supports_ip_adapter,
                       CONTROL_TYPES, CONTROLNET_HINT, list_controlnets, supports_controlnet,
                       RESTYLE_FPS_CHOICES, STYLE_PRESETS, VIDEO_MODELS, GenerationCancelled,
                       apply_style, available_engines, comfy_i2v, comfy_img2img, comfy_txt2img, fit_video_size, img2img, img2vid, img2vid_extend,
@@ -271,6 +271,9 @@ class App(ctk.CTk):
             setup, text="โหลดโมเดลค้างไว้ (รูปถัดไปเร็วขึ้น · ไม่มีภาพระหว่างเจน)", font=BODY_FONT)
         self.keep_model.select()
         self.keep_model.pack(anchor="w", padx=16, pady=(0, 8))
+        self.hires = ctk.CTkCheckBox(
+            setup, text=f"hires-fix เจนสองรอบ คมขึ้น (ใหญ่ {HIRES_SCALE:g} เท่า · ช้าลง)", font=BODY_FONT)
+        self.hires.pack(anchor="w", padx=16, pady=(0, 8))
 
         self.size_label = ctk.CTkLabel(setup, text="ขนาดรูป (ด้านยาว)", font=HEAD_FONT)
         self.size_label.pack(anchor="w", padx=16)
@@ -396,41 +399,40 @@ class App(ctk.CTk):
         main.grid_columnconfigure(0, weight=1)
         main.grid_rowconfigure(1, weight=1)
 
+        # สองแถว: บน = งานกับรูปที่โชว์, ล่าง = ส่งออก/สื่อ — แถวเดียวล้นหน้าต่างขนาดเริ่ม ปุ่มซ้ายหาย
         topbar = ctk.CTkFrame(main, fg_color="transparent")
         topbar.grid(row=0, column=0, sticky="ew")
-        self.img_name = ctk.CTkLabel(topbar, text="—", font=HEAD_FONT)
+        edit_row = ctk.CTkFrame(topbar, fg_color="transparent")
+        edit_row.pack(fill="x")
+        send_row = ctk.CTkFrame(topbar, fg_color="transparent")
+        send_row.pack(fill="x", pady=(4, 0))
+
+        def add(row, text, width, command, **kw):
+            b = ctk.CTkButton(row, text=text, font=BODY_FONT, width=width, command=command, **kw)
+            b.pack(side="right", padx=(6, 0))
+            return b
+
+        add(edit_row, "ลบรูปนี้", 80, self.on_delete, fg_color="#8A2E2E", hover_color="#A63A3A")
+        self.bg_btn = add(edit_row, "ตัดพื้นหลัง", 90, self.on_remove_bg)
+        self.upscale_btn = add(edit_row, "ขยายรูป", 76, self.on_upscale)
+        self.upscaler_menu = ctk.CTkOptionMenu(edit_row, values=self._upscaler_names(),
+                                               font=BODY_FONT, width=170, dynamic_resizing=False)
+        self.upscaler_menu.pack(side="right", padx=(6, 0))
+        add(edit_row, "ใช้ค่ารูปนี้", 86, self.on_reuse_params)
+        self.img_name = ctk.CTkLabel(edit_row, text="—", font=HEAD_FONT)
         self.img_name.pack(side="left")
-        ctk.CTkButton(topbar, text="ลบรูปนี้", font=BODY_FONT, width=90,
-                      fg_color="#8A2E2E", hover_color="#A63A3A", command=self.on_delete).pack(side="right")
-        ctk.CTkButton(topbar, text="ส่งไป Flow", font=BODY_FONT, width=90,
-                      command=self.on_export_flow).pack(side="right", padx=(0, 8))
-        self.music_btn = ctk.CTkButton(topbar, text="ใส่เพลง", font=BODY_FONT, width=80,
-                                       command=self.on_add_music)
-        self.music_btn.pack(side="right", padx=(0, 8))
-        self.asr_btn = ctk.CTkButton(topbar, text="ถอดเสียง", font=BODY_FONT, width=80,
-                                     command=self.on_transcribe)
-        self.asr_btn.pack(side="right", padx=(0, 8))
-        self.slideshow_btn = ctk.CTkButton(topbar, text="สไลด์โชว์", font=BODY_FONT, width=90,
-                                           command=self.on_slideshow)
-        self.slideshow_btn.pack(side="right", padx=(0, 8))
-        ctk.CTkButton(topbar, text="ส่งไป KinoLocal", font=BODY_FONT, width=120,
-                      command=self.on_export_kinolocal).pack(side="right", padx=(0, 8))
-        self.meshy_btn = ctk.CTkButton(topbar, text="ส่งไปทำ 3D", font=BODY_FONT, width=110,
-                                       command=self.on_make_3d)
-        self.meshy_btn.pack(side="right", padx=(0, 8))
+
+        add(send_row, "ส่งไป Flow", 80, self.on_export_flow)
+        add(send_row, "ส่งไป KinoLocal", 110, self.on_export_kinolocal)
+        self.music_btn = add(send_row, "ใส่เพลง", 66, self.on_add_music)
+        self.asr_btn = add(send_row, "ถอดเสียง", 70, self.on_transcribe)
+        self.slideshow_btn = add(send_row, "สไลด์โชว์", 76, self.on_slideshow)
+        self.meshy_btn = add(send_row, "ส่งไปทำ 3D", 86, self.on_make_3d)
         self._engine3d_labels = [local3d_gen.ENGINE3D_LABELS[e] for e in local3d_gen.ENGINE3D_IDS]
-        self.engine3d_menu = ctk.CTkOptionMenu(topbar, values=self._engine3d_labels,
-                                               font=BODY_FONT, width=150)
+        self.engine3d_menu = ctk.CTkOptionMenu(send_row, values=self._engine3d_labels,
+                                               font=BODY_FONT, width=130, dynamic_resizing=False)
         self.engine3d_menu.set(local3d_gen.engine3d_label("meshy"))
-        self.engine3d_menu.pack(side="right", padx=(0, 4))
-        self.upscale_btn = ctk.CTkButton(topbar, text="ขยายรูป", font=BODY_FONT, width=80,
-                                         command=self.on_upscale)
-        self.upscale_btn.pack(side="right", padx=(0, 4))
-        self.upscaler_menu = ctk.CTkOptionMenu(topbar, values=self._upscaler_names(),
-                                               font=BODY_FONT, width=210)
-        self.upscaler_menu.pack(side="right", padx=(0, 4))
-        ctk.CTkButton(topbar, text="ใช้ค่ารูปนี้", font=BODY_FONT, width=90,
-                      command=self.on_reuse_params).pack(side="right", padx=(0, 8))
+        self.engine3d_menu.pack(side="right", padx=(6, 0))
         self.canvas = ctk.CTkLabel(main, text="กด \"เจนรูป\" เพื่อเริ่มต้น", font=("Segoe UI", 14))
         self.canvas.grid(row=1, column=0, sticky="nsew")
         self.canvas.bind("<Configure>", self.on_canvas_resize)
@@ -479,6 +481,7 @@ class App(ctk.CTk):
             "keep_model": bool(self.keep_model.get()),
             "translate_local": bool(self.translate_local.get()),
             "npu_translate": bool(self.npu_translate.get()),
+            "hires": bool(self.hires.get()),
         }
 
     def save_current_settings(self):
@@ -536,6 +539,10 @@ class App(ctk.CTk):
             self.npu_translate.select()
         else:
             self.npu_translate.deselect()
+        if s.get("hires", False):
+            self.hires.select()
+        else:
+            self.hires.deselect()
         self._apply_npu_env()
         self._apply_mode()
 
@@ -801,6 +808,9 @@ class App(ctk.CTk):
                        "strength": round(float(self.control_strength.get()), 2)}
         meta = self.collect_settings()
         save_settings(meta)  # จำ engine ที่ผู้ใช้เลือก ไม่ใช่ตัวที่สลับให้ตอนคงหน้าเดิม
+        hires = HIRES_SCALE if meta["hires"] and not convert and supports_hires(model) else None
+        hires_note = " (โมเดล/โหมดนี้ใช้ hires-fix ไม่ได้ — ข้ามให้)" if meta["hires"] and not hires else ""
+        meta["hires"] = bool(hires)  # PNG ฝังตามที่ใช้จริง
         meta["engine"] = engine  # PNG ฝัง engine ที่เจนจริง
         self.cancel_event = threading.Event()
         self.cancel_btn.configure(state="normal")
@@ -874,7 +884,7 @@ class App(ctk.CTk):
                 meta["outpaint"] = plan_label(plan)
             verb = "ขยายขอบ" if plan else ("แก้เฉพาะจุด" if mask else "แปลง")
             self.status.configure(text=(f"กำลัง{verb}รูป..." if count <= 1 else f"กำลัง{verb} {count} รูป...")
-                                  + face_note)
+                                  + face_note + hires_note)
             self.progress.start()
             threading.Thread(target=self.work_img2img,
                              args=(init_path, styled_prompt, steps, seed, size, strength, cfg,
@@ -885,13 +895,15 @@ class App(ctk.CTk):
                                      "outpaint": plan},
                              daemon=True).start()
             return
-        self.status.configure(text="กำลังเจน..." if count <= 1 else f"กำลังเจน {count} รูป...")
+        self.status.configure(text=("กำลังเจน..." if count <= 1 else f"กำลังเจน {count} รูป...")
+                              + (" (hires สองรอบ)" if hires else hires_note))
         self.progress.start()
         if control:
             meta["controlnet"] = f"{control['type']} {control['strength']:g}"
         threading.Thread(target=self.work, args=(prompt, steps, seed, size, cfg, negative, model, count, ratio,
                                                  lora, lora_strength, self.cancel_event),
-                         kwargs={"meta": meta, "engine": engine, "control": control}, daemon=True).start()
+                         kwargs={"meta": meta, "engine": engine, "control": control,
+                                 "hires": hires}, daemon=True).start()
 
     def on_animate(self):
         prompt = self.prompt.get("1.0", "end").strip()
@@ -1252,6 +1264,8 @@ class App(ctk.CTk):
             self.slideshow_btn.configure(state="normal")
         if hasattr(self, "meshy_btn"):
             self.meshy_btn.configure(state="normal")
+        if hasattr(self, "bg_btn"):
+            self.bg_btn.configure(state="normal")
         if hasattr(self, "asr_btn"):
             self.asr_btn.configure(state="normal")
         self.cancel_event = None
@@ -1398,7 +1412,8 @@ class App(ctk.CTk):
             self.after(0, self.show_error, str(e))
 
     def work(self, prompt, steps, seed, size, cfg, negative, model, count=1, ratio="1:1",
-             lora=None, lora_strength=1.0, cancel_event=None, meta=None, engine=None, control=None):
+             lora=None, lora_strength=1.0, cancel_event=None, meta=None, engine=None, control=None,
+             hires=None):
         try:
             out_dir = self.out_dir
             os.makedirs(out_dir, exist_ok=True)
@@ -1407,7 +1422,7 @@ class App(ctk.CTk):
                                         lora=lora, lora_strength=lora_strength,
                                         guidance=cfg, negative=negative, model=model,
                                         cancel_event=cancel_event, engine=engine,
-                                        server=bool(meta and meta.get("keep_model")), control=control)
+                                        server=bool(meta and meta.get("keep_model")), control=control, hires=hires)
                 paths = next_paths(out_dir, len(results))
                 saved = []
                 for (img, used_seed), path in zip(results, paths):
@@ -1419,7 +1434,7 @@ class App(ctk.CTk):
                                      lora=lora, lora_strength=lora_strength,
                                      negative=negative, model=model, cancel_event=cancel_event,
                                      engine=engine, on_preview=App._preview_cb(self, cancel_event),
-                                     server=bool(meta and meta.get("keep_model")), control=control)
+                                     server=bool(meta and meta.get("keep_model")), control=control, hires=hires)
             path = next_path(out_dir)
             save_png(img, path, gen_params(meta, used_seed) if meta else None)
             self.after(0, self.show_result, img, path, used_seed)
@@ -1486,7 +1501,7 @@ class App(ctk.CTk):
 
     def view_image(self, path):
         try:
-            self.display(Image.open(path).convert("RGB"), os.path.basename(path))
+            self.display(flatten_alpha(Image.open(path)), os.path.basename(path))
             self.current_path = path
         except Exception as e:  # noqa: BLE001
             self.status.configure(text=f"เปิดรูปไม่ได้: {e}")
@@ -1718,6 +1733,50 @@ class App(ctk.CTk):
         self.current_path = path
         self.display(img, os.path.basename(path))
         self.status.configure(text=f"ขยายเสร็จ! {os.path.basename(path)} {img.size[0]}x{img.size[1]}")
+        self._gen_done()
+        self.refresh_gallery()
+
+    def on_remove_bg(self):
+        """ตัดพื้นหลังรูปที่โชว์อยู่ (BiRefNet บน CPU) — เซฟเป็นไฟล์ใหม่ _nobg.png พื้นโปร่งใส."""
+        if not self.current_path or not os.path.isfile(self.current_path):
+            self.status.configure(text="ไม่มีรูปให้ตัดพื้นหลัง")
+            return
+        try:
+            import bg_remove
+        except ImportError as e:
+            messagebox.showwarning("ตัดพื้นหลัง", f"ขาดไลบรารี: {e} (pip install -r requirements.txt)")
+            return
+        if not bg_remove.birefnet_model():
+            messagebox.showwarning("ตัดพื้นหลัง", bg_remove.HINT)
+            return
+        self.cancel_event = threading.Event()
+        self.cancel_btn.configure(state="normal")
+        self.btn.configure(state="disabled")
+        self.bg_btn.configure(state="disabled")
+        self.status.configure(text=f"กำลังตัดพื้นหลัง {os.path.basename(self.current_path)}...")
+        self.progress.start()
+        threading.Thread(target=self.work_remove_bg, args=(self.current_path, self.cancel_event),
+                         daemon=True).start()
+
+    def work_remove_bg(self, src, cancel_event=None):
+        try:
+            import bg_remove
+            img = bg_remove.remove_bg(src)
+            if cancel_event is not None and cancel_event.is_set():  # หยุดกลางโมเดลไม่ได้ — ทิ้งผลแทน
+                raise GenerationCancelled()
+            base = os.path.splitext(os.path.basename(src))[0]
+            path = unique_path(self.out_dir, f"{base}_nobg.png")
+            save_png(img, path, read_params(src))
+            self.after(0, self.show_remove_bg_result, img, path)
+        except GenerationCancelled:
+            self.after(0, self.show_cancelled)
+        except Exception as e:  # noqa: BLE001
+            self.after(0, self.show_error, str(e))
+
+    def show_remove_bg_result(self, img, path):
+        self.current_path = path
+        self.display(flatten_alpha(img), os.path.basename(path))
+        self.status.configure(text=f"ตัดพื้นหลังเสร็จ! {os.path.basename(path)} (ไฟล์จริงพื้นโปร่งใส)")
         self._gen_done()
         self.refresh_gallery()
 

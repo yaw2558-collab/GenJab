@@ -857,3 +857,11 @@
 - ส่วน WIP อื่นที่ติดมาด้วยกัน (auto engine/ROCm DLL/preview หลายแบบ/metadata/backend+โหมดการ์ด/hires-fix) รวมอยู่ในคอมมิตเดียวกันเพราะอยู่ในไฟล์ generate.py เดียวกันและ gate เขียวพร้อมกัน
 - ไม่รวม: งาน local_llm (missing_hint แยกรายของ), run.bat, .gitignore, sdcli-help.txt — ไม่เกี่ยวกับ CI ยังค้างไว้ในเครื่อง
 - gate 3 ชุดเขียว (test_app.py, test_cloud.py 24 tests, test_generate.py --fast)
+
+## แก้บั๊ก 3 จุด + CI ครบ + hires-fix/ตัดพื้นหลังเข้าแอป (22 ธ.ค. 2026, เซสชันคลาวด์)
+- check_updates: บิลด์ที่ไม่ผ่านตรวจ/smoke ลบโฟลเดอร์ทิ้ง (เดิมค้างแล้วนับว่า "ล่าสุดแล้ว" ตลอดไป) ลองใหม่ได้ 3 รอบ (`update_failed.json`), ช่อง Vulkan พังไม่ขวาง ROCm, เตือนถ้า env ยังชี้บิลด์เก่ากว่าตัวใหม่สุดในเครื่อง
+- restyle_video: sd-server พังเฟรมแรกหรือ 2 เฟรมติด เลิกลอง ใช้ sd-cli ที่เหลือ (เดิมรอเปิดไม่ขึ้นทุกเฟรม)
+- normalize_settings: ขนาดผิดกลับไปค่าที่โมเดลมีจริง (Iris/วิดีโอไม่มี 512); `moss-sft` เรียกจาก CLI ได้
+- CI รันเพิ่ม comfy/dual/meshy/local3d/check_updates และเลิกกลบ error ของคำสั่งก่อนหน้า (pwsh ดูแค่คำสั่งสุดท้าย)
+- แถบบนแยก 2 แถว (เดิมปุ่มขยายรูป/ใช้ค่ารูปนี้ล้นหน้าต่างขนาดเริ่ม)
+- ยังไม่ได้ลองบนเครื่องจริง: hires-fix กับแต่ละโมเดล, ตัดพื้นหลังด้วยไฟล์ BiRefNet จริง, sd-cli 1281 (งาน Vulkan/HIP ของ AMD), qwen21-turbo CFG 1 เทียบ 4

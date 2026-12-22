@@ -270,7 +270,8 @@ def default_settings():
             "style": NO_STYLE, "strength": 0.6,
             "keep_face": False, "face_strength": 0.6, "upscaler": "", "extend_secs": "1",
             "engine": DEFAULT_ENGINE, "engine3d": "meshy",
-            "keep_model": True, "translate_local": True, "npu_translate": False}
+            "keep_model": True, "translate_local": True, "npu_translate": False,
+            "hires": False}
 
 
 def load_settings():
@@ -341,6 +342,7 @@ def normalize_settings(d):
     st = d.get("style", "")
     s["style"] = st if st in ([NO_STYLE] + list(STYLE_PRESETS)) else NO_STYLE
     s["strength"] = _num(d.get("strength"), 0.6, 0.05, 0.95)
+    s["hires"] = d.get("hires", False) is True
     s["keep_face"] = d.get("keep_face", False) is True
     s["face_strength"] = _num(d.get("face_strength"), 0.6, 0.05, 1.0)
     if "upscaler" in d:
@@ -433,6 +435,16 @@ _THUMB_CACHE_MAX = GALLERY_LIMIT * 4
 _THUMB_LOCK = threading.Lock()
 
 
+def flatten_alpha(im, bg=(72, 72, 72)):
+    """รูปโปร่งใส (ตัดพื้นหลัง) → RGB วางบนสีเทา — convert("RGB") ตรง ๆ จะเห็นพื้นหลังเดิมกลับมา."""
+    if im.mode in ("RGBA", "LA") or "transparency" in im.info:
+        rgba = im.convert("RGBA")
+        base = Image.new("RGBA", rgba.size, bg + (255,))
+        base.alpha_composite(rgba)
+        return base.convert("RGB")
+    return im.convert("RGB")
+
+
 def _gallery_thumb(path, size):
     """ภาพย่อหนึ่งไฟล์ — ใช้ของใน cache ถ้าไฟล์ไม่เปลี่ยน (mtime+ขนาดเท่าเดิม) เปิดไม่ได้คืน None."""
     try:
@@ -446,7 +458,7 @@ def _gallery_thumb(path, size):
         return hit[1]
     try:
         with Image.open(path) as im:
-            thumb = im.convert("RGB")
+            thumb = flatten_alpha(im)
             thumb.thumbnail((size, size))
     except Exception:  # noqa: BLE001
         return None

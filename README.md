@@ -239,6 +239,8 @@ python app.py
 - โมเดล **Boogu Image Turbo** (1024px ช้า ~3 นาที 4 steps CFG 1.0): ใช้ไฟล์ของ Amuse
   (`diffusion_models\boogu_image_turbo_hotfix_bf16.safetensors` 19GB + `text_encoders\Qwen3VL-8B-Instruct-Q8_0.gguf`
   + `vae\Flux1\...`) — ต้องเคยโหลดโมเดลนี้ในแอป Amuse มาก่อน
+- **hires-fix** (ติ๊กใต้เมนู Engine): เจนสองรอบ ได้รูปใหญ่ 1.5 เท่าและคมขึ้น แต่ช้าลงและกิน VRAM มากขึ้น — ใช้ได้เฉพาะเจนจากข้อความผ่าน sd-cli (ไม่ใช้กับ Iris/วิดีโอ/ComfyUI, ไม่ใช้โมเดลที่โหลดค้างไว้); CLI: `--hires` หรือ `--hires 2`
+- **ตัดพื้นหลัง** (ปุ่มแถบบน): เซฟเป็น `ชื่อเดิม_nobg.png` พื้นโปร่งใส ในแอปโชว์บนพื้นเทา — ต้องวางไฟล์ `BiRefNet*.onnx` ใน `models/` ก่อน (หรือตั้ง env `GENJAB_BIREFNET`) รันบน CPU
 - **แปลด้วย NPU** (ติ๊ก "แปลด้วย NPU ถ้ามี" — ไม่แย่ง VRAM การ์ดจอ): ต้องมี Amuse 4.3+
   (ยืม `flmapi.dll` จาก `%LOCALAPPDATA%\Amuse\RuntimeFastFlowLM\npu\`) + โมเดล NPU
   (เช่น `Qwen3-4B-Instruct-2507-NPU2` จาก `FastFlowLM/Qwen3-4B-Instruct-2507-NPU2`
