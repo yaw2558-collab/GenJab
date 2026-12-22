@@ -36,6 +36,21 @@ jobs:
       - name: Run local LLM / NPU / audio / outpaint tests (no models)
         run: |
           python test_local_llm.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python test_npu.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python test_audio.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python test_outpaint.py
+
+      - name: Run comfy / dual / 3D / updater tests (mocked)
+        run: |
+          python test_comfy.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python test_dual.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python test_meshy.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python test_local3d.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python test_check_updates.py
