@@ -22,6 +22,7 @@ dual_settings.json
 sdcli-*/
 update.log
 update_failed.json
+update.lock
 local3d-env/
 local3d-src/
 runtime/

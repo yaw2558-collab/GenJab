@@ -37,6 +37,8 @@ import zipfile
 ROOT = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(ROOT, "update.log")
 HELP_PATH = os.path.join(ROOT, "sdcli-help.txt")
+LOCK_PATH = os.path.join(ROOT, "update.lock")  # กันรันซ้อน (Scheduled Task + รันมือ)
+LOCK_STALE_SECS = 3 * 3600  # ล็อกเก่ากว่านี้ถือว่าค้าง (smoke 2 ช่อง ~20 นาที + โหลด)
 FAILED_PATH = os.path.join(ROOT, "update_failed.json")  # {"vulkan-1300": จำนวนครั้งที่ไม่ผ่าน}
 MAX_BUILD_TRIES = 3  # บิลด์เดิมไม่ผ่านครบเท่านี้เลิกโหลดซ้ำ รอรุ่นถัดไป (rocm ก้อนละ ~300MB)
 GITIGNORE_PATH = os.path.join(ROOT, ".gitignore")
@@ -472,6 +474,67 @@ def prune_old_engines():
     return "บิลด์เก่าไม่มีอะไรให้ลบ"
 
 
+def _pid_alive(pid):
+    """โปรเซส pid ยังรันอยู่ไหม — เช็กไม่ได้ถือว่ายังอยู่ (ปลอดภัยไว้ก่อน)."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ctypes.GetLastError() == 5  # ACCESS_DENIED = มีอยู่แต่เปิดไม่ได้
+        try:
+            code = ctypes.c_ulong()
+            if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+                return True
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def acquire_lock(path=None):
+    """จองสิทธิ์รันคนเดียว — คืน True ถ้าได้, False ถ้ามีรอบอื่นรันอยู่.
+
+    ล็อกที่โปรเซสเจ้าของตายแล้วหรือเก่าเกิน LOCK_STALE_SECS ยึดคืนได้."""
+    path = path or LOCK_PATH
+    for _ in range(2):
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    pid = int(fh.read().strip() or 0)
+                age = time.time() - os.path.getmtime(path)
+            except (OSError, ValueError):
+                pid, age = 0, LOCK_STALE_SECS + 1
+            if pid == os.getpid() or (_pid_alive(pid) and age < LOCK_STALE_SECS):
+                return False
+            try:
+                os.remove(path)
+            except OSError:
+                return False
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(str(os.getpid()))
+        return True
+    return False
+
+
+def release_lock(path=None):
+    try:
+        os.remove(path or LOCK_PATH)
+    except OSError:
+        pass
+
+
 def load_failed():
     """บิลด์ที่เคยไม่ผ่าน {"vulkan-1300": ครั้ง} — ไฟล์ไม่มี/พังคืน {}."""
     try:
@@ -575,7 +638,7 @@ def sdcli_update(check_only=False, skip_smoke=False, no_switch=False, no_prune=F
         return ["ข้าม sd-cli: ไม่เจอ release ที่มี asset ครบ"]
     n, _sha, assets = rel
     log(f"release ล่าสุด: master-{n}")
-    ensure_gitignore(["update.log", "update_failed.json"])
+    ensure_gitignore(["update.log", "update_failed.json", "update.lock"])
     out, errors = [], []
 
     def channel(*args):  # ช่องหนึ่งพังต้องไม่ขวางอีกช่อง
@@ -608,8 +671,7 @@ def sdcli_update(check_only=False, skip_smoke=False, no_switch=False, no_prune=F
             _prune_msg = prune_old_engines()
         except Exception as e:  # noqa: BLE001 - ลบไม่ได้ห้ามพังรอบอัปเดต
             _prune_msg = f"ลบของเก่าล้มเหลว: {e}"
-        out.append(_prune_msg)
-        log(_prune_msg)
+        out.append(_prune_msg)  # main() log ให้เองแล้ว — ไม่ log ซ้ำที่นี่
     return out
 
 
@@ -624,6 +686,17 @@ def main(argv=None):
     ap.add_argument("--no-switch", action="store_true", help="ไม่สลับ env")
     ap.add_argument("--no-prune", action="store_true", help="เก็บ build เก่าไว้ทั้งหมด")
     args = ap.parse_args(argv)
+    if not args.check and not acquire_lock():
+        log("มีรอบอัปเดตอื่นรันอยู่ — ข้ามรอบนี้")
+        return 0
+    try:
+        return _run(args)
+    finally:
+        if not args.check:
+            release_lock()
+
+
+def _run(args):
     log("=== เริ่มเช็กอัพเดต ===")
     summaries, failed = [], False
     do_git = not args.sdcli_only

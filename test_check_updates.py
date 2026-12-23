@@ -6,6 +6,9 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_updates as cu
 
+# เทสห้ามเขียนลง update.log ตัวจริง (เคยทำให้ log มีบรรทัดลบบิลด์ปลอม)
+cu.LOG_PATH = os.path.join(tempfile.mkdtemp(prefix="genjab-upd-log-"), "update.log")
+
 N = 0
 
 
@@ -180,5 +183,53 @@ finally:
     os.environ.clear()
     os.environ.update(_old_env)
     _shutil.rmtree(_ftmp, ignore_errors=True)
+
+# acquire_lock: กันรันซ้อน — ล็อกของโปรเซสที่ยังอยู่กันไว้, ล็อกค้าง/โปรเซสตายยึดคืนได้
+_ltmp = tempfile.mkdtemp(prefix="genjab-lock-test-")
+_lock = os.path.join(_ltmp, "update.lock")
+try:
+    check("lock first", cu.acquire_lock(_lock))
+    check("lock busy (same pid)", not cu.acquire_lock(_lock))
+    cu.release_lock(_lock)
+    check("lock released", not os.path.exists(_lock))
+    import subprocess as _sp
+    _p = _sp.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        with open(_lock, "w") as _fh:
+            _fh.write(str(_p.pid))
+        check("pid alive", cu._pid_alive(_p.pid))
+        check("lock held by live proc", not cu.acquire_lock(_lock))
+        _old = os.path.getmtime(_lock) - cu.LOCK_STALE_SECS - 10
+        os.utime(_lock, (_old, _old))
+        check("stale lock taken", cu.acquire_lock(_lock))
+        cu.release_lock(_lock)
+    finally:
+        _p.kill()
+        _p.wait()
+    with open(_lock, "w") as _fh:
+        _fh.write(str(_p.pid))
+    check("pid dead", not cu._pid_alive(_p.pid))
+    check("dead-owner lock taken", cu.acquire_lock(_lock))
+    cu.release_lock(_lock)
+    with open(_lock, "w") as _fh:
+        _fh.write("garbage")
+    check("corrupt lock taken", cu.acquire_lock(_lock))
+    # main(): มีรอบอื่นถือล็อกอยู่ → ข้ามเงียบ ๆ ไม่แตะอะไร
+    _saved_lock = cu.LOCK_PATH
+    cu.LOCK_PATH = _lock
+    _calls = []
+    _saved_run = cu._run
+    cu._run = lambda a: _calls.append(a) or 0
+    try:
+        check("main skips when locked", cu.main(["--sdcli-only"]) == 0 and _calls == []
+              and os.path.exists(_lock))
+        cu.release_lock(_lock)
+        check("main runs + releases", cu.main(["--sdcli-only"]) == 0 and len(_calls) == 1
+              and not os.path.exists(_lock))
+    finally:
+        cu._run = _saved_run
+        cu.LOCK_PATH = _saved_lock
+finally:
+    _shutil.rmtree(_ltmp, ignore_errors=True)
 
 print(f"{N} tests OK")

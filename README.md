@@ -43,6 +43,22 @@ Scheduled Task `GenJabUpdate` สั่งรัน `check_updates.py` ทุก
 env ของเก่าเก็บไว้ถอยกลับได้) ดูผลที่ `update.log` (มีอะไรเปลี่ยนจะมีแจ้งเตือน
 Windows) — รันมือ: `python check_updates.py --check` (ดูอย่างเดียว),
 `--git-only`, `--sdcli-only`, `--skip-smoke`, `--no-switch`
+(รันซ้อนกันไม่ได้ — มี `update.lock` กันไว้ รอบที่สองข้ามเอง ล็อกค้างจากโปรเซสที่ตายแล้วยึดคืนให้เอง)
+
+## ให้ AI อื่นสั่งเจนรูป (MCP server)
+
+`mcp_server.py` เปิด GenJab เป็น MCP server แบบ stdio ให้ Claude Desktop / Muse ฯลฯ เรียกได้ —
+ใส่ในไฟล์ตั้งค่าของ client เช่น `claude_desktop_config.json`:
+
+```json
+"genjab": {"command": "C:\\Users\\yaw25\\GenJab\\.venv\\Scripts\\python.exe",
+           "args": ["C:\\Users\\yaw25\\GenJab\\mcp_server.py"]}
+```
+
+tool: `generate_image` (รวม LoRA / hires / โมเดล ComfyUI), `transform_image` (แปลงรูป + มาสก์),
+`upscale_image`, `remove_background`, `list_models` (ดึงจาก `model_catalog.py` ซ่อนตัวที่ไฟล์ไม่ครบ),
+`list_loras`, `list_upscalers` — รูปเซฟใน `out/mcp/` ฝังค่าที่ใช้เจนไว้ (กด "ใช้ค่ารูปนี้" ในแอปได้),
+รับแค่ชื่อไฟล์ (เขียนนอกโฟลเดอร์ไม่ได้), งานรันทีละงานไม่แย่งการ์ดจอ — เทส: `test_mcp_server.py`
 
 ## Backend ComfyUI (เอนจินที่สอง — เฟส 1: txt2img ตระกูล checkpoint)
 
