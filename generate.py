@@ -15,7 +15,7 @@ import sys
 import threading
 import tempfile
 
-from model_catalog import (LOCAL_MODEL_IDS, MODEL_EXTRA_ARGS, MODEL_FAMILY, MODEL_NEEDS_HELP,
+from model_catalog import (EDIT_MODELS, LOCAL_MODEL_IDS, MODEL_DEFAULTS, MODEL_EXTRA_ARGS, MODEL_FAMILY, MODEL_NEEDS_HELP,
                            VIDEO_MODELS)
 
 AMUSE_SD_CLI = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Amuse",
@@ -1675,6 +1675,80 @@ def img2img(init_path, prompt="", strength=0.6, steps=4, guidance=1.0, size=512,
         return Image.open(out).convert("RGB"), seed
 
 
+REF_IMAGE_FLAG = "--ref-image"
+EDIT_MAX_REFS = 3  # รูปอ้างอิงเพิ่มนอกจากรูปต้นฉบับ
+
+
+def edit_image(init_path, prompt, refs=None, mask=None, steps=4, guidance=1.0, size=1024,
+               seed=None, negative="", model=EDIT_MODELS[0], cancel_event=None,
+               engine=None, on_preview=None):
+    """แก้รูปตามคำสั่ง (เช่น "add a red scarf") โดยโมเดลเห็นรูปเดิม — คืน (PIL Image, seed ที่ใช้จริง).
+
+    ต่างจาก img2img ที่เบลอรูปเดิมแล้ววาดทับ: ส่งรูปต้นฉบับเป็น --ref-image ส่วนที่ไม่ได้สั่งจึงคงเดิม.
+    refs = รูปอ้างอิงเพิ่ม (ไม่เกิน EDIT_MAX_REFS), mask = ขาว = แก้ ดำ = คงพิกเซลเดิม
+    ผลลัพธ์คงสัดส่วนรูปต้นฉบับ ด้านยาว = size."""
+    from PIL import Image
+    if model not in EDIT_MODELS:
+        raise ValueError(f"โมเดล {model} แก้รูปตามคำสั่งไม่ได้ (ใช้ได้: {', '.join(EDIT_MODELS)})")
+    if not str(prompt or "").strip():
+        raise ValueError("บอกด้วยว่าจะแก้อะไรในรูป")
+    refs = [refs] if isinstance(refs, str) else list(refs or [])
+    if len(refs) > EDIT_MAX_REFS:
+        raise ValueError(f"รูปอ้างอิงเพิ่มได้ไม่เกิน {EDIT_MAX_REFS} รูป (ได้ {len(refs)})")
+    if not init_path or not os.path.isfile(init_path):
+        raise FileNotFoundError(f"ไม่พบรูปต้นฉบับ: {init_path}")
+    for r in refs:
+        if not os.path.isfile(r):
+            raise FileNotFoundError(f"ไม่พบรูปอ้างอิง: {r}")
+    if mask and not os.path.isfile(mask):
+        raise FileNotFoundError(f"ไม่พบรูปมาสก์: {mask}")
+    cli = sd_cli_for(engine, model)
+    if not engine_has(cli, REF_IMAGE_FLAG):
+        raise RuntimeError(f"engine นี้ไม่มี {REF_IMAGE_FLAG} — สลับ engine หรือใช้บิลด์ที่ใหม่กว่า")
+    if seed is None:
+        seed = random.randint(0, 2**31 - 1)
+    files = model_files(model)
+    with tempfile.TemporaryDirectory() as td:
+        def fit(path, name, box=None):
+            """ย่อรูปก่อนส่ง — รูปมือถือใหญ่ ๆ กิน VRAM และมาสก์ต้องทับกันพอดี."""
+            with Image.open(path) as im:
+                im = im.convert("RGB")
+                im = im.resize(box or fit_init_size(im.width, im.height, size), Image.LANCZOS)
+            dst = os.path.join(td, name)
+            im.save(dst)
+            return dst, im
+
+        src, src_im = fit(init_path, "source.png")
+        w, h = src_im.size
+        out = os.path.join(td, "gen.png")
+        model_args = (["--diffusion-model", files["diffusion"]] if "diffusion" in files
+                      else ["-m", files["m"]])
+        cmd = [cli] + model_args + ["-p", prompt, "-o", out, "-W", str(w), "-H", str(h),
+                                    "--steps", str(steps), "--cfg-scale", str(guidance),
+                                    "--seed", str(seed), "-r", src]
+        for i, r in enumerate(refs):
+            cmd += ["-r", fit(r, f"ref{i}.png")[0]]
+        mask_im = None
+        if mask:
+            with Image.open(mask) as m:
+                mask_im = m.convert("L").resize((w, h), Image.LANCZOS)
+            mask_out = os.path.join(td, "mask.png")
+            mask_im.save(mask_out)
+            cmd += ["-i", src, "--mask", mask_out, "--strength", "1.0"]
+        if negative:
+            cmd += ["-n", negative]
+        cmd += _extra_args(files) + MODEL_EXTRA_ARGS.get(model, [])
+        pv_args, watch = preview_args(cli, td, on_preview)
+        p = _run(cmd + pv_args, cancel_event, watch)
+        if p.returncode != 0 or not os.path.isfile(out):
+            raise RuntimeError(f"sd-cli ล้มเหลว:\n{(p.stderr or p.stdout)[-800:]}")
+        with Image.open(out) as im:
+            img = im.convert("RGB")
+        if mask_im is not None and img.size == (w, h):
+            img = Image.composite(img, src_im, mask_im)  # นอกมาสก์คงพิกเซลเดิม
+        return img, seed
+
+
 UPSCALE_DIR = os.path.join(LOCAL_MODELS, "upscale")
 UPSCALE_EXTS = (".pth", ".safetensors", ".gguf")
 UPSCALE_HINT = ("โหลด RealESRGAN_x4plus_anime_6B.pth จาก "
@@ -2534,6 +2608,11 @@ def main():
                     help="ความแรงคงหน้า 0..1 (เฉพาะ --init-img)")
     ap.add_argument("--mask", default=None,
                     help="รูปมาสก์ inpaint ขาว = เจนใหม่ ดำ = คงเดิม (เฉพาะ --init-img)")
+    ap.add_argument("--edit", action="store_true",
+                    help="แก้รูปตามคำสั่งใน prompt โดยโมเดลเห็นรูปเดิม (เฉพาะ --init-img, "
+                    f"โมเดล {'/'.join(EDIT_MODELS)}, ใช้พร้อม --mask ได้)")
+    ap.add_argument("--ref", action="append", default=[], metavar="IMAGE",
+                    help=f"รูปอ้างอิงเพิ่ม ใส่ซ้ำได้ไม่เกิน {EDIT_MAX_REFS} รูป (เฉพาะ --edit)")
     ap.add_argument("--outpaint", action="store_true",
                     help="ขยายรูปออกนอกขอบ (เฉพาะ --init-img, สร้างแคนวาส+มาสก์เอง)")
     ap.add_argument("--outpaint-aspect", default=None, choices=["1:1", "16:9", "9:16"],
@@ -2573,6 +2652,33 @@ def main():
     args = ap.parse_args()
     if args.hires and (args.init_img or args.backend == "comfy" or args.model in VIDEO_MODELS):
         ap.error("--hires ใช้ได้เฉพาะเจนรูปจากข้อความผ่าน sd-cli")
+    if args.ref and not args.edit:
+        ap.error("--ref ใช้ได้เฉพาะพร้อม --edit")
+    if args.edit:
+        if not args.init_img:
+            ap.error("--edit ต้องมี --init-img")
+        if args.outpaint or args.keep_face or args.face_ref or args.style or args.lora \
+                or args.backend == "comfy":
+            ap.error("--edit ใช้พร้อม --outpaint/--keep-face/--face-ref/--style/--lora/--backend comfy ไม่ได้")
+        if args.width or args.height:
+            ap.error("--edit คงสัดส่วนรูปต้นฉบับ ใช้ --size อย่างเดียว")
+        model = EDIT_MODELS[0] if args.model == "sd-turbo" else args.model
+        try:
+            # 512 (int) = ผู้ใช้ไม่ได้ใส่ --size
+            size = int(MODEL_DEFAULTS[model]["size"] if args.size == 512 else args.size)
+        except (KeyError, ValueError):
+            ap.error(f"--edit ใช้กับโมเดล {'/'.join(EDIT_MODELS)} และ --size เป็นตัวเลขเดียว")
+        os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
+        base, ext = os.path.splitext(args.output)
+        ext = ext or ".png"
+        for i, seed in enumerate(_batch_seeds(args.seed, args.count)):
+            img, used = edit_image(args.init_img, args.prompt, refs=args.ref, mask=args.mask,
+                                   steps=args.steps, guidance=args.cfg, size=size, seed=seed,
+                                   negative=args.negative, model=model, engine=args.engine)
+            path = base + ext if args.count == 1 else f"{base}_{i}{ext}"
+            img.save(path)
+            print("saved:", path, "seed:", used)
+        return
     if args.init_img:
         os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
         prompt, negative = apply_style(args.prompt, args.negative, args.style)

@@ -105,6 +105,7 @@ def lora_menu_names(names, keep=None):
 NO_UPSCALER = "(ยังไม่มีโมเดลขยายรูป)"
 MODE_TXT = "เจนรูป"
 MODE_CONVERT = "แปลงรูป"
+MODE_EDIT = "แก้รูป"  # แก้ตามคำสั่ง โมเดลเห็นรูปเดิม (generate.edit_image)
 EXTEND_DURATIONS = ("1", "3", "5", "10", "30", "60", "120")
 
 # ป้าย engine ในเมนู GUI — id คือค่าที่ส่งให้ generate (amuse/alt/rocm)
@@ -285,7 +286,7 @@ def normalize_settings(d):
         s["seed"] = str(d["seed"])
     if "out_dir" in d:
         s["out_dir"] = str(d["out_dir"])
-    s["mode"] = d.get("mode", "") if d.get("mode", "") in (MODE_TXT, MODE_CONVERT) else MODE_TXT
+    s["mode"] = d.get("mode", "") if d.get("mode", "") in (MODE_TXT, MODE_CONVERT, MODE_EDIT) else MODE_TXT
     if "init_img" in d:
         s["init_img"] = str(d["init_img"])
     st = d.get("style", "")

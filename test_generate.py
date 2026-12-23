@@ -2542,6 +2542,113 @@ def test_img2img_mask_argv():
     assert seen == {"mask_size": (200, 100), "mode": "L"}, seen
 
 
+def test_edit_image():
+    """แก้รูปตามคำสั่ง: argv --ref-image, ย่อรูปก่อนส่ง, นอกมาสก์คงพิกเซลเดิม, args ผิด raise ก่อนรัน."""
+    import os
+    import tempfile
+    import types
+    import generate
+    from PIL import Image
+    seen = []
+
+    def fake_run(cmd, cancel_event=None, preview=None):
+        refs = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-r"]
+        sizes = []
+        for r in refs:
+            with Image.open(r) as im:
+                sizes.append(im.size)
+        seen.append((cmd, sizes))
+        w, h = int(cmd[cmd.index("-W") + 1]), int(cmd[cmd.index("-H") + 1])
+        Image.new("RGB", (w, h), "blue").save(cmd[cmd.index("-o") + 1])
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    saved = {k: getattr(generate, k) for k in ("_run", "sd_cli_for", "engine_has", "model_files")}
+    with tempfile.TemporaryDirectory() as td:
+        init, ref, mask = (os.path.join(td, n) for n in ("in.png", "ref.png", "mask.png"))
+        Image.new("RGB", (2000, 1000), "red").save(init)
+        Image.new("RGB", (300, 300), "green").save(ref)
+        half = Image.new("L", (200, 100), 0)
+        half.paste(255, (0, 0, 100, 100))
+        half.save(mask)
+        generate._run = fake_run
+        generate.sd_cli_for = lambda engine=None, model=None: "sd-cli.exe"
+        generate.engine_has = lambda cli, kw: True
+        generate.model_files = lambda m: {"diffusion": "d.gguf", "llm": "l.gguf",
+                                          "llm_vision": "v.gguf", "vae": "a.safetensors"}
+        try:
+            img, seed = generate.edit_image(init, "add a hat", refs=[ref], size=512, seed=5)
+            cmd, sizes = seen[-1]
+            assert (img.size, seed) == ((512, 256), 5)
+            assert sizes == [(512, 256), (512, 512)], sizes  # ต้นฉบับมาก่อน แล้วรูปอ้างอิง
+            assert "--mask" not in cmd and "-i" not in cmd
+            assert cmd[cmd.index("--llm_vision") + 1] == "v.gguf"
+            img, _ = generate.edit_image(init, "add a hat", mask=mask, size=512, seed=5)
+            cmd, _ = seen[-1]
+            assert cmd[cmd.index("--strength") + 1] == "1.0" and "--mask" in cmd and "-i" in cmd
+            assert img.getpixel((50, 128)) == (0, 0, 255)  # ในมาสก์ = ของใหม่
+            assert img.getpixel((450, 128)) == (255, 0, 0)  # นอกมาสก์ = ของเดิม
+            n = len(seen)
+            nope = os.path.join(td, "nope.png")
+            for exc, kw in ((ValueError, {"model": "sd-turbo"}), (ValueError, {"prompt": "  "}),
+                            (ValueError, {"refs": [ref] * (generate.EDIT_MAX_REFS + 1)}),
+                            (FileNotFoundError, {"refs": [nope]}), (FileNotFoundError, {"mask": nope}),
+                            (FileNotFoundError, {"init_path": nope})):
+                try:
+                    generate.edit_image(**dict({"init_path": init, "prompt": "x"}, **kw))
+                except exc:
+                    pass
+                else:
+                    raise AssertionError(f"ควร raise {exc.__name__}: {kw}")
+            generate.engine_has = lambda cli, kw: False
+            try:
+                generate.edit_image(init, "x")
+            except RuntimeError as e:
+                assert "--ref-image" in str(e)
+            else:
+                raise AssertionError("engine ไม่มี --ref-image ต้อง raise")
+            assert len(seen) == n
+        finally:
+            for k, v in saved.items():
+                setattr(generate, k, v)
+
+
+def test_edit_cli():
+    """--edit: ค่าเริ่มโมเดล/ขนาดของโหมดแก้รูป และกันแฟล็กที่ใช้ร่วมกันไม่ได้."""
+    import contextlib
+    import io
+    import os
+    import sys
+    import tempfile
+    import generate
+    from PIL import Image
+    calls = []
+    real, argv = generate.edit_image, sys.argv
+    generate.edit_image = lambda *a, **kw: (calls.append((a, kw)), (Image.new("RGB", (8, 8)), 9))[1]
+    try:
+        with tempfile.TemporaryDirectory() as td, contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            out = os.path.join(td, "o.png")
+            sys.argv = ["generate.py", "add a hat", "--init-img", "a.png", "--edit",
+                        "--ref", "b.png", "--ref", "c.png", "-o", out]
+            generate.main()
+            assert os.path.isfile(out)
+            kw = calls[-1][1]
+            assert (kw["model"], kw["size"], kw["refs"]) == ("fibo2-turbo", 1024, ["b.png", "c.png"])
+            for bad in (["--edit"], ["--init-img", "a.png", "--ref", "b.png"],
+                        ["--init-img", "a.png", "--edit", "--outpaint"],
+                        ["--init-img", "a.png", "--edit", "--lora", "x"]):
+                sys.argv = ["generate.py", "x"] + bad
+                try:
+                    generate.main()
+                except SystemExit:
+                    pass
+                else:
+                    raise AssertionError(f"ควรปฏิเสธ {bad}")
+            assert len(calls) == 1
+    finally:
+        generate.edit_image, sys.argv = real, argv
+
+
 def test_upscale_argv_and_failures():
     import os
     import subprocess
@@ -4322,6 +4429,8 @@ if __name__ == "__main__":
     test_img2img_face_invalid_without_sdcli()
     test_img2img_face_sends_argv()
     test_img2img_mask_argv()
+    test_edit_image()
+    test_edit_cli()
     test_upscale_argv_and_failures()
     test_list_upscalers_amuse_dir()
     test_hires_args()

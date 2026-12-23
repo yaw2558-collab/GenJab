@@ -13,7 +13,7 @@ from mcp.server.mcpserver import MCPServer
 
 import generate
 from appcore import gen_params, model_ready, save_png
-from model_catalog import CATALOG, MODEL_DEFAULTS, MODEL_DEFAULTS_FALLBACK, MODEL_SIZES, VIDEO_MODELS
+from model_catalog import CATALOG, EDIT_MODELS, MODEL_DEFAULTS, MODEL_DEFAULTS_FALLBACK, MODEL_SIZES, VIDEO_MODELS
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 OUT_DIR = os.path.join(ROOT, "out", "mcp")
@@ -83,6 +83,7 @@ def list_models(include_missing: bool = False) -> list:
             continue
         out.append({"id": mid, "label": m["label"], "ready": ready,
                     "sizes": [int(s) for s in MODEL_SIZES.get(mid, [])],
+                    "edit": mid in EDIT_MODELS,
                     "defaults": MODEL_DEFAULTS.get(mid, MODEL_DEFAULTS_FALLBACK)})
     return out
 
@@ -178,6 +179,45 @@ def transform_image(
     meta = {"prompt": prompt, "negative": negative, "model": model, "size": str(size),
             "steps": steps, "cfg": cfg, "lora": lora or "", "lora_strength": lora_strength,
             "mode": "แปลงรูป", "init_img": src, "strength": strength, "source": "mcp"}
+    save_png(img, path, gen_params(meta, used_seed))
+    return {"path": path, "seed": used_seed, "width": img.width, "height": img.height}
+
+
+@mcp.tool()
+def edit_image(
+    image: str,
+    instruction: str,
+    references: list[str] | None = None,
+    mask: str = "",
+    model: str = EDIT_MODELS[0],
+    steps: int | None = None,
+    cfg: float | None = None,
+    seed: int | None = None,
+    size: int | None = None,
+    output: str = "",
+) -> dict:
+    """แก้รูปเดิมตามคำสั่งภาษาอังกฤษ (เช่น "make the cat wear a red scarf") ส่วนที่ไม่ได้สั่งคงเดิม.
+
+    references = path รูปอ้างอิงเพิ่ม (ไม่เกิน 3); mask = ขาว = แก้ ดำ = คงพิกเซลเดิม;
+    model ต้องเป็นตัวที่ list_models บอก edit=true; ผลลัพธ์คงสัดส่วนรูปเดิม ด้านยาว = size."""
+    src = _src(image)
+    refs = [_src(r) for r in references or []]
+    mask_path = _src(mask) if mask else None
+    model = _image_model(model)
+    if model not in EDIT_MODELS:
+        raise ValueError(f"{model} แก้รูปตามคำสั่งไม่ได้ (ใช้ได้: {', '.join(EDIT_MODELS)})")
+    steps, cfg, size = _defaults(model, steps, cfg, size)
+    path = _out_path(output, "edit")
+    with _GPU:
+        img, used_seed = generate.edit_image(
+            src, instruction, refs=refs, mask=mask_path, steps=steps, guidance=cfg,
+            size=size, seed=seed, model=model)
+    meta = {"prompt": instruction, "model": model, "size": str(size), "steps": steps, "cfg": cfg,
+            "mode": "แก้รูป", "init_img": src, "source": "mcp"}
+    if refs:
+        meta["edit_refs"] = refs
+    if mask_path:
+        meta["inpaint"] = True
     save_png(img, path, gen_params(meta, used_seed))
     return {"path": path, "seed": used_seed, "width": img.width, "height": img.height}
 

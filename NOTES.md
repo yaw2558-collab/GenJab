@@ -873,3 +873,10 @@
 - test_check_updates.py เคยเขียนลง update.log ตัวจริง (บรรทัด "ลบบิลด์เก่า: sdcli-1195" 22 ธ.ค. 07:35 มาจากเทส ไม่ใช่ของจริง) — ย้ายไป temp แล้ว; เพิ่มเทสล็อก 10 เคส (42 ผ่าน)
 - mcp_server.py: เดิมลิสต์โมเดลตายตัว 9 ตัว + .venv ไม่มีแพ็กเกจ mcp (รันไม่ได้เลย) — ลง mcp 2.4 แล้ว, list_models ดึงจาก CATALOG, เพิ่ม transform_image/upscale_image/remove_background/list_loras/list_upscalers, โมเดล ComfyUI, เซฟ out/mcp/ ฝังเมตา, กัน path นอกโฟลเดอร์, ล็อก GPU ทีละงาน
 - เทสใหม่ test_mcp_server.py (30 เคส mock) + เข้า CI; ลองจริงผ่าน stdio client: sd-turbo 256px 2 steps ได้รูปแมวปกติ
+
+## โหมดแก้รูปตามคำสั่ง + update-sdcli.ps1 เติม DLL ROCm (23 ธ.ค. 2026, เครื่องบ้าน 9060 XT x2)
+- ที่มา: Amuse 4.4 (Image Edit เห็นรูปอ้างอิง) — ลองจริงแล้ว Fibo 2.0 Edit Turbo ใช้ `--ref-image` ของ sd-cli 1288 (Vulkan) ได้ ทั้งที่ help เขียนแค่ Flux Kontext/MiniMax-H3
+- `generate.edit_image` (รูปต้นฉบับ = `-r` ตัวแรก, รูปเพิ่ม ≤ 3; มาสก์ = `-i` + `--mask` + strength 1.0 แล้วประกบพิกเซลเดิมนอกมาสก์), CLI `--edit/--ref`, GUI โหมด "แก้รูป", MCP `edit_image`; โมเดลที่ใช้ได้ = คีย์ `edit` ใน CATALOG
+- วัดจริง (ไฟล์อยู่ใน RAM cache แล้ว): 768px + มาสก์ 41 วิ, 1024x704 + อ้างอิง 3 รูป 172 วิ; โหลดครั้งแรกจาก I: (HDD USB ~32MB/s) ตัว diffusion อย่างเดียว ~275 วิ
+- ยังไม่ได้ลอง: รูปถ่ายจริง, ROCm, Qwen Image Edit 2511 / Ideogram 4.6 ในโหมดนี้; ยังไม่รองรับ LoRA, ขยายขอบ, sd-server โหลดค้าง
+- update-sdcli.ps1: zip ROCm 1288 ไม่มี rocblas/hipblas (exit 0xC0000135) → เติมตัวที่ขาดจากบิลด์ ROCm เดิม และหยุดพร้อม error ถ้า `--help` รันไม่ขึ้น

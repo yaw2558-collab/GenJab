@@ -11,6 +11,7 @@
   extra     argv ต่อท้าย sd-cli เสมอ (มีแล้วจะไม่ใช้ sd-server โหลดค้าง)
   needs     คำที่ต้องมีใน --help ของ engine ถึงใช้โมเดลนี้ได้
   video     True = โมเดลวิดีโอของ sd-cli
+  edit      True = แก้รูปตามคำสั่งได้ (เห็นรูปอ้างอิงผ่าน --ref-image) — ใส่เฉพาะตัวที่ลองจริงแล้ว
 """
 
 CATALOG = {
@@ -114,6 +115,7 @@ CATALOG = {
         "label": "Fibo 2.0 Turbo (1024px เร็ว)",
         "sizes": ["512", "768", "1024"],
         "defaults": {"steps": 4, "size": "1024", "cfg": 1.0},
+        "edit": True,
     },
     "moss-sft": {
         "label": "MOSS Image SFT (1024px ~25 steps)",
@@ -220,5 +222,6 @@ MODEL_FAMILY = _column("family")
 MODEL_EXTRA_ARGS = _column("extra")
 MODEL_NEEDS_HELP = _column("needs")
 VIDEO_MODELS = tuple(_column("video"))
+EDIT_MODELS = tuple(_column("edit"))  # ตัวแรก = ค่าเริ่มของโหมดแก้รูป
 # โมเดลที่รันผ่าน sd-cli ในเครื่อง (ไม่รวมฝั่ง ComfyUI) — ใช้กับ CLI --model
 LOCAL_MODEL_IDS = [mid for mid in CATALOG if "comfy" not in mid]

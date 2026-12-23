@@ -32,7 +32,7 @@ def raises(fn, exc=Exception):
 tmp = tempfile.mkdtemp(prefix="genjab-mcp-test-")
 saved = {"OUT_DIR": ms.OUT_DIR, "model_ready": ms.model_ready}
 gsaved = {k: getattr(generate, k) for k in
-          ("txt2img", "img2img", "comfy_txt2img", "list_loras", "lora_compatible", "upscale",
+          ("txt2img", "img2img", "edit_image", "comfy_txt2img", "list_loras", "lora_compatible", "upscale",
            "list_upscalers")}
 calls = []
 try:
@@ -48,6 +48,7 @@ try:
 
     generate.txt2img = fake_gen("txt2img")
     generate.img2img = fake_gen("img2img")
+    generate.edit_image = fake_gen("edit_image")
     generate.comfy_txt2img = fake_gen("comfy_txt2img")
     generate.list_loras = lambda: {"style-sdxl": "x.safetensors", "style-sd2": "y.safetensors"}
     generate.lora_compatible = lambda lora, model: not (lora == "style-sd2" and model != "sd-turbo")
@@ -57,7 +58,7 @@ try:
 
     # ทุก tool ลงทะเบียนครบ
     tools = {t.name for t in asyncio.run(ms.mcp.list_tools())}
-    check("tools registered", {"generate_image", "transform_image", "upscale_image",
+    check("tools registered", {"generate_image", "transform_image", "edit_image", "upscale_image",
                                "remove_background", "list_models", "list_loras",
                                "list_upscalers"} <= tools)
 
@@ -122,6 +123,18 @@ try:
     ms.transform_image(src, "x", mask=src)
     check("mask uses cli", calls[-1][2]["mask"] == os.path.abspath(src)
           and calls[-1][2]["server"] is False)
+
+    # edit_image
+    r = ms.edit_image(src, "add a hat", references=[src], mask=src, seed=3)
+    name, a, kw = calls[-1]
+    check("edit called", name == "edit_image" and a == (os.path.abspath(src), "add a hat")
+          and kw["refs"] == [os.path.abspath(src)] and kw["mask"] == os.path.abspath(src)
+          and kw["model"] == "fibo2-turbo" and kw["size"] == 1024)
+    meta = appcore.read_params(r["path"])
+    check("edit metadata", meta["mode"] == appcore.MODE_EDIT and meta["edit_refs"] == [os.path.abspath(src)])
+    check("edit wrong model", raises(lambda: ms.edit_image(src, "x", model="sd-turbo"), ValueError))
+    check("edit missing ref", raises(
+        lambda: ms.edit_image(src, "x", references=[os.path.join(tmp, "none.png")]), FileNotFoundError))
 
     # upscale / remove_background
     r = ms.upscale_image(src)
