@@ -5,17 +5,17 @@
  - รีเฟรช sdcli-help.txt จากบิลด์ Vulkan ตัวใหม่
 วิธีใช้: คลิกขวา > Run with PowerShell (ต้องรันที่เน็ตออกถึง github.com ได้)
 ตัวอย่าง: .\update-sdcli.ps1                 (รุ่นดีฟอลต์ล่าสุดที่เทสมา)
-           .\update-sdcli.ps1 -Tag master-1281-b76a6c3 -Force
+           .\update-sdcli.ps1 -Tag master-1288-addada6 -Force
 #>
 param(
-    [string]$Tag = "master-1281-b76a6c3",
+    [string]$Tag = "master-1288-addada6",
     [string]$RocmRuntime = "10.1.0",
     [switch]$VulkanOnly,
     [switch]$Force
 )
 $ErrorActionPreference = "Stop"
 $Base = Split-Path -Parent $MyInvocation.MyCommand.Path
-if ($Tag -notmatch "^master-(\d+)-([0-9a-f]+)$") { throw "Tag ไม่ถูกฟอร์แมต: $Tag (เช่น master-1281-b76a6c3)" }
+if ($Tag -notmatch "^master-(\d+)-([0-9a-f]+)$") { throw "Tag ไม่ถูกฟอร์แมต: $Tag (เช่น master-1288-addada6)" }
 $Num, $Sha = $Matches[1], $Matches[2]
 $RelUrl = "https://github.com/leejet/stable-diffusion.cpp/releases/tag/$Tag"
 
