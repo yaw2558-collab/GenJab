@@ -2,6 +2,7 @@
  - ดาวน์โหลดบิลด์ Vulkan (+ ROCm) ของรุ่นที่ระบุจาก GitHub releases
  - แตกไฟล์ลง sdcli-<รุ่น>/ และ sdcli-rocm-<รุ่น>/ ข้างสคริปต์นี้
    (generate.py เจอโฟลเดอร์ใหม่อัตโนมัติ ไม่ต้องแก้โค้ด)
+ - เติมรันไทม์ ROCm (rocblas/hipblas ฯลฯ) ที่ zip ไม่ได้ห่อมา จากบิลด์ ROCm เดิมในเครื่อง
  - รีเฟรช sdcli-help.txt จากบิลด์ Vulkan ตัวใหม่
 วิธีใช้: คลิกขวา > Run with PowerShell (ต้องรันที่เน็ตออกถึง github.com ได้)
 ตัวอย่าง: .\update-sdcli.ps1                 (รุ่นดีฟอลต์ล่าสุดที่เทสมา)
@@ -54,20 +55,52 @@ function Install-SdZip([string]$ZipPath, [string]$EngineDir) {
     New-Item -ItemType Directory $bin -Force | Out-Null
     Copy-Item (Join-Path $src "*") $bin -Recurse -Force
     Remove-Item $tmp -Recurse -Force
-    $cli = Join-Path $bin "sd-cli.exe"
+}
+
+# รันไทม์ที่ zip ROCm บางรุ่น (เช่น 1288) ไม่ได้ห่อมาด้วย
+$RocmRuntimeItems = "hipblas.dll", "hipblaslt.dll", "libhipblaslt.dll", "rocblas.dll", "rocsolver.dll", "hipblaslt", "rocblas"
+
+function Add-RocmRuntime([string]$EngineDir) {
+    # ก๊อปเฉพาะตัวที่ขาด ไม่ทับไฟล์ที่มากับ zip — ใช้บิลด์ใหม่สุดที่มีครบก่อน แล้วค่อย sdcli-rocm
+    $bin = Join-Path $EngineDir "bin"
+    $missing = @($RocmRuntimeItems | Where-Object { -not (Test-Path (Join-Path $bin $_)) })
+    if (-not $missing) { return }
+    $dirs = @(Get-ChildItem $Base -Directory |
+        Where-Object { $_.Name -match "^sdcli-rocm(-\d+)?$" -and $_.FullName -ne $EngineDir } |
+        Sort-Object { [int]("0" + ($_.Name -replace "\D", "")) } -Descending)
+    foreach ($d in $dirs) {
+        $src = Join-Path $d.FullName "bin"
+        if (@($missing | Where-Object { -not (Test-Path (Join-Path $src $_)) })) { continue }
+        Write-Host "เติมรันไทม์ ROCm จาก $($d.Name): $($missing -join ', ')"
+        foreach ($m in $missing) { Copy-Item (Join-Path $src $m) $bin -Recurse }
+        return
+    }
+    Write-Warning "zip ไม่มี $($missing -join ', ') และไม่พบบิลด์ ROCm เดิมที่มีครบให้ก๊อป"
+}
+
+function Test-SdCli([string]$EngineDir) {
+    $cli = Join-Path $EngineDir "bin\sd-cli.exe"
     Write-Host "ตรวจ: $cli"
-    & $cli --help 2>&1 | Select-Object -First 2
+    $ErrorActionPreference = "Continue"
+    $out = & $cli --help 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw ("$cli รันไม่ขึ้น (exit 0x{0:X8}) — 0xC0000135 คือ DLL ไม่ครบ" -f $LASTEXITCODE)
+    }
+    $out | Select-Object -First 2
 }
 
 $vulkanAsset = "sd-master-$Sha-bin-win-vulkan-x64.zip"
 $vulkanDir = Join-Path $Base "sdcli-$Num"
 Install-SdZip (Get-SdZip $vulkanAsset $vulkanDir) $vulkanDir
+Test-SdCli $vulkanDir
 & (Join-Path $vulkanDir "bin\sd-cli.exe") --help 2>&1 | Out-File (Join-Path $Base "sdcli-help.txt") -Encoding utf8
 Write-Host "รีเฟรช sdcli-help.txt แล้ว"
 
 if (-not $VulkanOnly) {
     $rocmAsset = "sd-master-$Sha-bin-win-rocm-$RocmRuntime-x64.zip"
-    Install-SdZip (Get-SdZip $rocmAsset (Join-Path $Base "sdcli-rocm-$Num")) (Join-Path $Base "sdcli-rocm-$Num")
-    Write-Host "หมายเหตุ: สาย ROCm ต้องลง HIP SDK ก่อนถึงรันได้ (เครื่องนี้มี 7.2 แล้ว)"
+    $rocmDir = Join-Path $Base "sdcli-rocm-$Num"
+    Install-SdZip (Get-SdZip $rocmAsset $rocmDir) $rocmDir
+    Add-RocmRuntime $rocmDir
+    Test-SdCli $rocmDir
 }
 Write-Host "เสร็จ — เปิด GenJab เมนู engine จะมี Alt ($Num) / ROCm ให้เลือกเอง"
