@@ -23,14 +23,17 @@ release → แตกไฟล์ → รัน `--help` + เทียบแฟ
 """
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -57,6 +60,8 @@ OPTIONAL_PREFIXES = ("--ip-adapter", "--image-preprocess")
 FLAG_SOURCES = ("generate.py", "model_catalog.py", "appcore.py", "sd_server.py")
 LOG_KEEP_BYTES = 200 * 1024
 DOWNLOAD_SLACK_BYTES = 512 * 1024 * 1024  # เผื่อที่แตกไฟล์ + ไฟล์ชั่วคราว
+DOWNLOAD_STALL_TRIES = 5  # ต่อใหม่แล้วไม่ได้ข้อมูลเพิ่มติดกันเท่านี้ = ยอมแพ้
+DOWNLOAD_MAX_CONNECTS = 200
 
 
 def log(msg):
@@ -225,22 +230,56 @@ def check_free_space(path, need, label):
 
 
 def download_asset(asset, dest):
-    """โหลด asset + ตรวจขนาด/sha256 เทียบ digest ของ release."""
+    """โหลด asset + ตรวจขนาด/sha256 เทียบ digest ของ release.
+
+    หลุดกลางทางโหลดต่อจากจุดเดิม (HTTP Range) — ยอมแพ้เมื่อไม่คืบหน้าติดกัน
+    DOWNLOAD_STALL_TRIES ครั้ง หรือต่อใหม่ครบ DOWNLOAD_MAX_CONNECTS."""
     url, want_size = asset["browser_download_url"], asset.get("size", 0)
     digest = (asset.get("digest") or "").replace("sha256:", "")
-    req = urllib.request.Request(url, headers={"User-Agent": "GenJab-update-check"})
     h = hashlib.sha256()
-    got = 0
-    with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as fh:
+    got = stalls = connects = 0
+    last = None
+    with open(dest, "wb") as fh:
         while True:
-            chunk = r.read(1024 * 1024)
-            if not chunk:
+            connects += 1
+            before = got
+            headers = {"User-Agent": "GenJab-update-check"}
+            if got:
+                headers["Range"] = f"bytes={got}-"
+            try:
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    if got and r.status != 206:  # เซิร์ฟเวอร์ไม่รับ Range ส่งมาทั้งไฟล์ — เริ่มใหม่
+                        fh.seek(0)
+                        fh.truncate()
+                        h = hashlib.sha256()
+                        got = 0
+                    if not want_size:  # API ไม่บอกขนาด — ใช้ที่เซิร์ฟเวอร์แจ้งแทน
+                        want_size = int(r.headers.get("Content-Length") or 0)
+                    while True:
+                        chunk = r.read(64 * 1024)
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+                        h.update(chunk)
+                        got += len(chunk)
+                last = None
+            except (urllib.error.URLError, http.client.HTTPException,
+                    ConnectionError, TimeoutError, ssl.SSLError) as e:
+                last = e
+            if got >= want_size if want_size else last is None:
                 break
-            fh.write(chunk)
-            h.update(chunk)
-            got += len(chunk)
+            stalls = 0 if got > before else stalls + 1
+            if stalls >= DOWNLOAD_STALL_TRIES or connects >= DOWNLOAD_MAX_CONNECTS:
+                break
+            time.sleep(min(30, 2 ** stalls))
+    if connects > 1:
+        log(f"โหลดหลุดกลางทาง ต่อใหม่ {connects - 1} ครั้ง (ได้ {got}/{want_size} bytes)")
     if want_size and got != want_size:
-        raise RuntimeError(f"{dest} ขนาด {got} ไม่ตรง {want_size} (โหลดไม่ครบ?)")
+        raise RuntimeError(f"{dest} ขนาด {got} ไม่ตรง {want_size} (โหลดไม่ครบ?"
+                           + (f" {last}" if last else "") + ")")
+    if last is not None and not want_size:
+        raise RuntimeError(f"{dest} โหลดไม่สำเร็จ: {last}")
     if digest and h.hexdigest() != digest:
         raise RuntimeError(f"{dest} sha256 ไม่ตรง digest ของ release")
     return got

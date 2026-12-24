@@ -232,4 +232,66 @@ try:
 finally:
     _shutil.rmtree(_ltmp, ignore_errors=True)
 
+# download_asset: หลุดกลางทางต้องโหลดต่อ (เซิร์ฟเวอร์ปลอม ไม่ใช้เน็ต)
+import hashlib as _hl
+import io as _io
+
+_data = bytes(range(256)) * 40
+_ranges = []
+
+
+class _Resp(_io.BytesIO):
+    def __init__(self, body, status):
+        super().__init__(body)
+        self.status = status
+        self.headers = {}
+
+
+def _server(per_conn, support_range=True):
+    def _open(req, timeout=None):
+        rng = req.get_header("Range")
+        _ranges.append(rng)
+        start = int(rng[6:-1]) if rng and support_range else 0
+        if per_conn == 0:
+            raise cu.urllib.error.URLError("down")
+        n = per_conn if support_range or not rng else len(_data)
+        return _Resp(_data[start:start + n], 206 if start else 200)
+    return _open
+
+
+_dl_saved = (cu.urllib.request.urlopen, cu.time.sleep)
+_dl_dir = tempfile.mkdtemp(prefix="genjab-dl-")
+_dl = os.path.join(_dl_dir, "a.zip")
+_asset = {"browser_download_url": "https://x/a.zip", "size": len(_data),
+          "digest": "sha256:" + _hl.sha256(_data).hexdigest()}
+
+
+def _dl_error(asset):
+    try:
+        cu.download_asset(asset, _dl)
+    except RuntimeError as e:
+        return str(e)
+    return ""
+
+
+try:
+    cu.time.sleep = lambda s: None
+    cu.urllib.request.urlopen = _server(3000)
+    check("download resumes", cu.download_asset(_asset, _dl) == len(_data)
+          and open(_dl, "rb").read() == _data
+          and _ranges == [None, "bytes=3000-", "bytes=6000-", "bytes=9000-"])
+    cu.urllib.request.urlopen = _server(3000, support_range=False)
+    check("download restarts without range", cu.download_asset(_asset, _dl) == len(_data)
+          and open(_dl, "rb").read() == _data)
+    _ranges.clear()
+    cu.urllib.request.urlopen = _server(0)
+    check("download gives up when stalled", "ไม่ตรง" in _dl_error(_asset)
+          and len(_ranges) == cu.DOWNLOAD_STALL_TRIES)
+    cu.urllib.request.urlopen = _server(3000)
+    check("download bad sha rejected",
+          "sha256" in _dl_error(dict(_asset, digest="sha256:" + "0" * 64)))
+finally:
+    cu.urllib.request.urlopen, cu.time.sleep = _dl_saved
+    __import__("shutil").rmtree(_dl_dir, ignore_errors=True)
+
 print(f"{N} tests OK")
