@@ -643,7 +643,7 @@ def _server_gen(cli, model, files, prompt, lora_args, negative, w, h, steps, gui
         return None
     model_args = (["--diffusion-model", files["diffusion"]] if "diffusion" in files
                   else ["-m", files["m"]])
-    ctx = model_args + _extra_args(files) + list(lora_args)
+    ctx = model_args + _extra_args(files) + backend_args(cli, model, cancel_event) + list(lora_args)
     clean, loras = sd_server.split_lora(prompt)
     body = {"prompt": clean, "negative_prompt": negative or "", "steps": int(steps),
             "cfg_scale": float(guidance), "width": int(w), "height": int(h),
@@ -724,8 +724,9 @@ _AUTO_BACKEND_CACHE = {}
 
 
 def _auto_backend(cli):
-    """ค่า --backend อัตโนมัติ: เจอการ์ด Vulkan 2 ใบขึ้นไป แยก diffusion/vulkan0 + te/vulkan1.
+    """ค่า --backend อัตโนมัติ: เจอการ์ด Vulkan/ROCm 2 ใบขึ้นไป แยก diffusion ใบแรก + te ใบสอง.
 
+    ชื่อการ์ดตาม engine (บิลด์ ROCm ไม่รู้จัก vulkan0).
     เจอใบเดียวหรือไม่แน่ใจคืน "" (ใช้ค่าเริ่ม engine = การ์ดเดียว) — จำผลราย engine."""
     if cli in _AUTO_BACKEND_CACHE:
         return _AUTO_BACKEND_CACHE[cli]
@@ -735,19 +736,27 @@ def _auto_backend(cli):
                            errors="replace", timeout=60,
                            creationflags=_popen_flags())
         names = (p.stdout or "") + "\n" + (p.stderr or "")
-        if "Vulkan1" in names:
-            value = "diffusion=vulkan0,te=vulkan1"
+        for fam in ("Vulkan", "ROCm"):
+            if re.search(rf"^{fam}1\t", names, re.M):
+                value = f"diffusion={fam.lower()}0,te={fam.lower()}1"
+                break
     except (OSError, ValueError, subprocess.SubprocessError):
         value = ""
     _AUTO_BACKEND_CACHE[cli] = value
     return value
 
 
-def backend_args(cli=None):
+def backend_args(cli=None, model=None, cancel_event=None):
     """argv backend/dispatch ของ sd-cli — env GENJAB_BACKEND ก่อน, ไม่ตั้งใช้ค่าอัตโนมัติ.
 
     ไม่ตั้ง env = auto (2 ใบแยก diffusion/te, ใบเดียวใช้ค่าเริ่ม engine);
-    ตั้ง env ว่าง = บังคับการ์ดเดียว. cli = path engine (ตรวจ --help ก่อนส่งแฟล็กใหม่)."""
+    ตั้ง env ว่าง = บังคับการ์ดเดียว. cli = path engine (ตรวจ --help ก่อนส่งแฟล็กใหม่).
+    ค่า 2 ใบมาตรฐาน (GPU_DUAL_BACKEND จาก run.bat) แปลงเป็นการ์ดที่ engine เห็นจริง —
+    sd-cli หยุดทันทีถ้าชื่อการ์ดไม่มี (เครื่องการ์ดเดียว / บิลด์ ROCm).
+    model ที่ล็อก --backend ไว้ใน MODEL_EXTRA_ARGS ไม่ส่งซ้ำ.
+    กดยกเลิกไว้แล้ว raise GenerationCancelled ก่อนเปิด engine มาตรวจการ์ด."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise GenerationCancelled()
     out = []
 
     def _has(flag):
@@ -755,9 +764,13 @@ def backend_args(cli=None):
 
     if "GENJAB_BACKEND" in os.environ:
         be = os.environ["GENJAB_BACKEND"].strip()
+        if be == GPU_DUAL_BACKEND and cli is not None:
+            be = _auto_backend(cli)
     elif cli is not None and _has("--backend"):
         be = _auto_backend(cli)
     else:
+        be = ""
+    if "--backend" in MODEL_EXTRA_ARGS.get(model, []):
         be = ""
     if be and _has("--backend"):
         out += ["--backend", be]
@@ -1231,7 +1244,7 @@ def txt2img(prompt, steps=4, guidance=1.0, size=512, seed=None, negative="", mod
             cmd += ["-n", negative]
         cmd += control_args(cli, model, control, w, h, td)
         cmd += hires_cmd_args(cli, model, hires)
-        cmd += _extra_args(files) + MODEL_EXTRA_ARGS.get(model, [])
+        cmd += _extra_args(files) + backend_args(cli, model, cancel_event) + MODEL_EXTRA_ARGS.get(model, [])
         pv_args, watch = preview_args(cli, td, on_preview)
         p = _run(cmd + pv_args, cancel_event, watch)
         if p.returncode != 0 or not os.path.isfile(out):
@@ -1279,7 +1292,7 @@ def txt2img_batch(prompt, n=2, steps=4, guidance=1.0, size=512, seed=None,
             cmd += ["-n", negative]
         cmd += control_args(cli, model, control, w, h, td)
         cmd += hires_cmd_args(cli, model, hires)
-        cmd += _extra_args(files) + MODEL_EXTRA_ARGS.get(model, [])
+        cmd += _extra_args(files) + backend_args(cli, model, cancel_event) + MODEL_EXTRA_ARGS.get(model, [])
         p = _run(cmd, cancel_event)
         outs = [os.path.join(td, f"b_{i}.png") for i in range(n)]
         if p.returncode != 0 or not all(os.path.isfile(o) for o in outs):
@@ -1667,7 +1680,7 @@ def img2img(init_path, prompt="", strength=0.6, steps=4, guidance=1.0, size=512,
             cmd += ["--mask", mask_out]
         if negative:
             cmd += ["-n", negative]
-        cmd += _extra_args(files) + MODEL_EXTRA_ARGS.get(model, [])
+        cmd += _extra_args(files) + backend_args(cli, model, cancel_event) + MODEL_EXTRA_ARGS.get(model, [])
         pv_args, watch = preview_args(cli, td, on_preview)
         p = _run(cmd + pv_args, cancel_event, watch)
         if p.returncode != 0 or not os.path.isfile(out):
@@ -1737,7 +1750,7 @@ def edit_image(init_path, prompt, refs=None, mask=None, steps=4, guidance=1.0, s
             cmd += ["-i", src, "--mask", mask_out, "--strength", "1.0"]
         if negative:
             cmd += ["-n", negative]
-        cmd += _extra_args(files) + MODEL_EXTRA_ARGS.get(model, [])
+        cmd += _extra_args(files) + backend_args(cli, model, cancel_event) + MODEL_EXTRA_ARGS.get(model, [])
         pv_args, watch = preview_args(cli, td, on_preview)
         p = _run(cmd + pv_args, cancel_event, watch)
         if p.returncode != 0 or not os.path.isfile(out):
@@ -1991,6 +2004,7 @@ def txt2vid(prompt, model, width=None, height=None, frames=None, fps=None,
         cmd += ["-r", os.path.abspath(r)]
     if audio:
         cmd += ["--audio", os.path.abspath(audio)]
+    cmd += backend_args(cli, model, cancel_event)
     p = _run(cmd, cancel_event)
     if p.returncode != 0 or not os.path.isfile(out):
         raise RuntimeError(f"sd-cli ล้มเหลว:\n{(p.stderr or p.stdout)[-800:]}")
@@ -2074,7 +2088,7 @@ def img2vid(init_path, prompt, model="wan22-5b", size=512, width=None, height=No
         cmd += ["-n", negative]
     if audio:
         cmd += ["--audio", os.path.abspath(audio)]
-    cmd += _extra_args(files) + MODEL_EXTRA_ARGS.get(model, [])
+    cmd += _extra_args(files) + backend_args(cli, model, cancel_event) + MODEL_EXTRA_ARGS.get(model, [])
     p = _run(cmd, cancel_event)
     if p.returncode != 0 or not os.path.isfile(out):
         raise RuntimeError(f"sd-cli ล้มเหลว:\n{(p.stderr or p.stdout)[-800:]}")

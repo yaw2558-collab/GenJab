@@ -880,3 +880,8 @@
 - วัดจริง (ไฟล์อยู่ใน RAM cache แล้ว): 768px + มาสก์ 41 วิ, 1024x704 + อ้างอิง 3 รูป 172 วิ; โหลดครั้งแรกจาก I: (HDD USB ~32MB/s) ตัว diffusion อย่างเดียว ~275 วิ
 - ยังไม่ได้ลอง: รูปถ่ายจริง, ROCm, Qwen Image Edit 2511 / Ideogram 4.6 ในโหมดนี้; ยังไม่รองรับ LoRA, ขยายขอบ, sd-server โหลดค้าง
 - update-sdcli.ps1: zip ROCm 1288 ไม่มี rocblas/hipblas (exit 0xC0000135) → เติมตัวที่ขาดจากบิลด์ ROCm เดิม และหยุดพร้อม error ถ้า `--help` รันไม่ขึ้น
+
+## แยกงาน 2 การ์ดให้ทำงานจริง (26 ธ.ค. 2026, เครื่อง 8060S)
+- อาการ: run.bat ตั้ง `GENJAB_BACKEND=diffusion=vulkan0,te=vulkan1` แต่ `backend_args()` ไม่มีใครเรียก — ค่าไม่เคยถึง sd-cli
+- แก้: ต่อเข้า txt2img/batch/img2img/แก้รูป/วิดีโอ + sd-server; ค่า 2 ใบจาก run.bat แปลงตามการ์ดที่ engine เห็น (Vulkan หรือ ROCm), เจอใบเดียวไม่ส่ง (sd-cli 1307 หยุดด้วย "backend 'vulkan1' was not found"); env GENJAB_* ตัวอื่น (MAX_VRAM, CACHE_MODE ฯลฯ) มีผลจริงด้วยแล้ว
+- ยังไม่ได้ลอง: 2 การ์ดจริงบนเครื่องบ้าน (9060 XT x2) — ดูว่า VRAM ใบที่สองขึ้นตอนเจน และเทียบเวลา

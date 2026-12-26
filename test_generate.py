@@ -2808,6 +2808,7 @@ def test_hires_txt2img():
 def test_backend_args():
     import os
     import subprocess
+    import tempfile
     import types
     import generate
     keys = ["GENJAB_BACKEND", "GENJAB_PARAMS_BACKEND", "GENJAB_SPLIT_MODE",
@@ -2864,6 +2865,41 @@ def test_backend_args():
                 returncode=0, stdout="Vulkan0\tGPU0\n", stderr="")
             generate._AUTO_BACKEND_CACHE.clear()
             assert generate.backend_args("auto.exe") == []
+            # run.bat ตั้งค่า 2 ใบไว้ แต่เครื่องมีใบเดียว → ไม่ส่ง (sd-cli หยุดถ้าไม่มี vulkan1)
+            os.environ["GENJAB_BACKEND"] = generate.GPU_DUAL_BACKEND
+            assert generate.backend_args("auto.exe") == []
+            # บิลด์ ROCm 2 ใบ → ใช้ชื่อ rocm แม้ env เขียน vulkan
+            subprocess.run = lambda *a, **k: types.SimpleNamespace(
+                returncode=0, stdout="ROCm0\tGPU0\nROCm1\tGPU1\nCPU\tCPU\n", stderr="")
+            generate._AUTO_BACKEND_CACHE.clear()
+            assert generate.backend_args("auto.exe") == ["--backend", "diffusion=rocm0,te=rocm1"]
+            # โมเดลที่ล็อก --backend เองไม่ถูกทับ
+            assert generate.backend_args("auto.exe", "minimax-h3-image") == []
+            # ต่อถึงคำสั่งเจนจริง + sd-server
+            seen = []
+            old_fn = {k: getattr(generate, k) for k in ("sd_cli_for", "model_files", "_run")}
+            old_srv = (generate.sd_server.server_exe_for, generate.sd_server.SERVER.generate)
+            try:
+                generate.sd_cli_for = lambda *a, **k: "auto.exe"
+                generate.model_files = lambda m: {"m": "x.safetensors"}
+                generate._run = lambda cmd, *a, **k: (seen.append(cmd), types.SimpleNamespace(
+                    returncode=1, stdout="", stderr="stop"))[1]
+                for fn in (lambda: generate.txt2img("p"), lambda: generate.txt2img_batch("p"),
+                           lambda: generate.txt2vid("p", "wan22-5b", output=os.path.join(tempfile.gettempdir(), "x.webm"))):
+                    try:
+                        fn()
+                    except RuntimeError:
+                        pass
+                generate.sd_server.server_exe_for = lambda c: "srv.exe"
+                generate.sd_server.SERVER.generate = lambda exe, ctx, *a, **k: (seen.append(ctx), [1])[1]
+                generate._server_gen("auto.exe", "sd-turbo", {"m": "x"}, "p", [], "", 64, 64, 1, 1, 1)
+            finally:
+                for k, v in old_fn.items():
+                    setattr(generate, k, v)
+                generate.sd_server.server_exe_for, generate.sd_server.SERVER.generate = old_srv
+            assert len(seen) == 4, len(seen)
+            for cmd in seen:
+                assert cmd[cmd.index("--backend") + 1] == "diffusion=rocm0,te=rocm1", cmd
             os.environ["GENJAB_BACKEND"] = ""
             generate._AUTO_BACKEND_CACHE.clear()
             assert generate.backend_args("auto.exe") == []
@@ -2875,6 +2911,7 @@ def test_backend_args():
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+        generate._AUTO_BACKEND_CACHE.clear()
         generate._ENGINE_HELP_CACHE.clear()
         generate._ENGINE_HELP_CACHE.update(old_cache)
 
@@ -4356,6 +4393,10 @@ if __name__ == "__main__":
         test_img2img_face_sdxl_turbo()
         test_img2vid_wan22_tiny()
         test_img2vid_extend_tiny_real()
+    # เทสจำลองข้างล่างนับคำสั่งแรกเป็นคำสั่งเจน — บังคับการ์ดเดียว ไม่ให้มีรอบตรวจการ์ดแทรก
+    # (ผลเท่ากันทุกเครื่อง; การแยก 2 ใบเทสใน test_backend_args)
+    import os
+    os.environ["GENJAB_BACKEND"] = ""
     test_lora_prompt_and_resolve()
     test_anima_converted_paths()
     test_model_files_llada_turbo()
