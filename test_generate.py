@@ -2903,6 +2903,14 @@ def test_backend_args():
             os.environ["GENJAB_BACKEND"] = ""
             generate._AUTO_BACKEND_CACHE.clear()
             assert generate.backend_args("auto.exe") == []
+            # โหมดใบเดียว: sd-server ต้องล็อกการ์ดแรก (ไม่งั้นสลับการ์ดทีละรูป)
+            for listing, want in (("ROCm0\tA\nROCm1\tB\n", ["--backend", "rocm0"]),
+                                  ("Vulkan0\tA\nVulkan1\tB\n", ["--backend", "vulkan0"]),
+                                  ("Vulkan0\tA\n", [])):
+                subprocess.run = lambda *a, _o=listing, **k: types.SimpleNamespace(
+                    returncode=0, stdout=_o, stderr="")
+                generate._AUTO_BACKEND_CACHE.clear()
+                assert generate._server_backend_args("auto.exe") == want, listing
         finally:
             subprocess.run = real_run
     finally:

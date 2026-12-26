@@ -643,7 +643,8 @@ def _server_gen(cli, model, files, prompt, lora_args, negative, w, h, steps, gui
         return None
     model_args = (["--diffusion-model", files["diffusion"]] if "diffusion" in files
                   else ["-m", files["m"]])
-    ctx = model_args + _extra_args(files) + backend_args(cli, model, cancel_event) + list(lora_args)
+    ctx = (model_args + _extra_args(files) + _server_backend_args(cli, model, cancel_event)
+           + list(lora_args))
     clean, loras = sd_server.split_lora(prompt)
     body = {"prompt": clean, "negative_prompt": negative or "", "steps": int(steps),
             "cfg_scale": float(guidance), "width": int(w), "height": int(h),
@@ -804,6 +805,18 @@ def backend_args(cli=None, model=None, cancel_event=None):
     if os.environ.get("GENJAB_OFFLOAD_CPU", "").strip().lower() in ("1", "true", "yes", "on"):
         out += ["--offload-to-cpu"]
     return out
+
+
+def _server_backend_args(cli, model=None, cancel_event=None):
+    """backend_args สำหรับ sd-server — โหมดใบเดียวบนเครื่อง 2 การ์ดต้องระบุการ์ดแรกตรง ๆ.
+
+    sd-server ที่ไม่ได้ --backend สลับการ์ดทีละรูปและโหลดโมเดลเต็มชุดลงทุกใบ (sd-cli ไม่เป็น)."""
+    args = backend_args(cli, model, cancel_event)
+    if "--backend" not in args and engine_has(cli, "--backend"):
+        dual = _auto_backend(cli)  # "diffusion=vulkan0,te=vulkan1" หรือ "" ถ้ามีใบเดียว
+        if dual:
+            args = ["--backend", dual.split(",")[0].split("=")[1]] + args
+    return args
 
 
 # โหมดการ์ดจอ — ปุ่มใน GUI / --gpu ใน CLI สั่งผ่าน env GENJAB_BACKEND อีกที
