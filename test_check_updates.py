@@ -62,6 +62,9 @@ finally:
 # help_flags / is_optional / code_flags
 help_out = b"  --steps INT\n  --cfg FLOAT\n  --ip-adapter PATH\n  --help\n"
 flags = cu.help_flags(help_out)
+check("help path stripped", cu.portable_help(b"v1\r\nUsage: C:\\my dir\\bin\\sd-cli.exe [options]\r\n  --x\r\n")
+      == b"v1\r\nUsage: sd-cli.exe [options]\r\n  --x\r\n")
+check("help without path kept", cu.portable_help(b"Usage: sd-cli.exe [options]\r\n") == b"Usage: sd-cli.exe [options]\r\n")
 check("help flags", flags == {"--steps", "--cfg", "--ip-adapter", "--help"})
 check("optional ip-adapter", cu.is_optional("--ip-adapter-strength"))
 check("optional preprocess", cu.is_optional("--image-preprocess"))

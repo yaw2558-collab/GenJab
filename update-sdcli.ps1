@@ -93,7 +93,10 @@ $vulkanAsset = "sd-master-$Sha-bin-win-vulkan-x64.zip"
 $vulkanDir = Join-Path $Base "sdcli-$Num"
 Install-SdZip (Get-SdZip $vulkanAsset $vulkanDir) $vulkanDir
 Test-SdCli $vulkanDir
-& (Join-Path $vulkanDir "bin\sd-cli.exe") --help 2>&1 | Out-File (Join-Path $Base "sdcli-help.txt") -Encoding utf8
+# ไม่ใส่ path ของเครื่อง + ไม่มี BOM — ให้ไฟล์ตรงกับที่ check_updates.py เขียนทุกไบต์
+$help = & (Join-Path $vulkanDir "bin\sd-cli.exe") --help 2>&1 |
+    ForEach-Object { "$_" -replace '^Usage: .*?sd-cli\.exe', 'Usage: sd-cli.exe' }
+[IO.File]::WriteAllLines((Join-Path $Base "sdcli-help.txt"), [string[]]$help)
 Write-Host "รีเฟรช sdcli-help.txt แล้ว"
 
 if (-not $VulkanOnly) {

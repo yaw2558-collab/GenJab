@@ -345,6 +345,11 @@ def help_bytes(exe):
     return out
 
 
+def portable_help(out):
+    """ตัด path ของเครื่องออกจากบรรทัด Usage — sdcli-help.txt เหมือนกันทุกเครื่อง ไม่ขึ้นเป็นงานค้าง."""
+    return re.sub(rb"(?m)^(Usage: ).*?(sd-cli\.exe)", rb"\1\2", out, count=1)
+
+
 def help_flags(out):
     return set(FLAG_RE.findall(out.decode("utf-8", "replace")))
 
@@ -646,7 +651,7 @@ def _update_channel(kind, n, asset, old_exe, env_name, stage_fn, engine_args,
     set_user_env(env_name, new_exe)
     if kind == "vulkan":  # ธรรมเนียมเดิม: help txt ตามบิลด์ vulkan ตัวหลัก
         with open(HELP_PATH, "wb") as fh:
-            fh.write(new_help)
+            fh.write(portable_help(new_help))
     prev_tag = os.path.basename(os.path.dirname(os.path.dirname(old))) if old else "?"
     new_tag = f"sdcli-{n}" if kind == "vulkan" else f"sdcli-rocm-{n}"
     log(f"สลับ {env_name}: {prev_tag} → {new_tag}")
