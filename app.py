@@ -13,7 +13,7 @@ from send2trash import send2trash
 # บางชื่อ (OUT_DIR, default_settings, ...) import ไว้ให้ test_app.py / โค้ดเดิมที่เรียกผ่าน app
 from appcore import (flatten_alpha, ACCENT, ACCENT_HOVER, BODY_FONT, DEFAULT_PROMPT, EXTEND_DURATIONS, FLOW_EXPORT_SUBDIR,
                      FLOW_URL, GALLERY_LIMIT, HEAD_FONT, KINOLOCAL_EXPORT_SUBDIR, KINOLOCAL_URL,
-                     MISSING_TAG, MODE_CONVERT, MODE_TXT, NO_UPSCALER,
+                     MISSING_TAG, MODE_CONVERT, MODE_EDIT, MODE_TXT, NO_UPSCALER,
                      MODEL_DEFAULTS, MODEL_DEFAULTS_FALLBACK, MODEL_IDS, MODEL_SIZES,
                      LOCAL_OUT_DIR, NAS_OUT_DIR, OUT_DIR, TITLE_FONT, copy_to_flow, copy_to_kinolocal,
                      ctk_image_size, default_settings,
@@ -21,7 +21,7 @@ from appcore import (flatten_alpha, ACCENT, ACCENT_HOVER, BODY_FONT, DEFAULT_PRO
                      load_settings, lora_menu_names, model_id, model_label, next_path, next_paths, next_vid_path,
                      next_vid_paths, normalize_settings, params_to_settings,
                      read_params, save_out_dir, save_png, save_settings, unique_path)
-from generate import (DEFAULT_ENGINE, HIRES_SCALE, I2V_MODELS, supports_hires, IP_ADAPTER_MODELS, NO_STYLE, RATIOS, face_engine, supports_ip_adapter,
+from generate import (DEFAULT_ENGINE, EDIT_MAX_REFS, EDIT_MODELS, edit_image, HIRES_SCALE, I2V_MODELS, supports_hires, IP_ADAPTER_MODELS, NO_STYLE, RATIOS, face_engine, supports_ip_adapter,
                       CONTROL_TYPES, CONTROLNET_HINT, list_controlnets, supports_controlnet,
                       RESTYLE_FPS_CHOICES, STYLE_PRESETS, VIDEO_MODELS, GenerationCancelled,
                       apply_style, available_engines, comfy_i2v, comfy_img2img, comfy_txt2img, fit_video_size, img2img, img2vid, img2vid_extend,
@@ -120,6 +120,8 @@ class App(ctk.CTk):
         self.current_video = None  # คลิปล่าสุดที่เจน/ใส่เพลง — ปุ่ม "ใส่เพลง" ใช้ตัวนี้
         self.mask_img = None
         self.mask_path = os.path.join(tempfile.gettempdir(), "genjab_mask.png")
+        self.edit_refs = []  # รูปอ้างอิงเพิ่มของโหมดแก้รูป
+        self._before_edit = None  # โมเดล/ค่าก่อนเข้าโหมดแก้รูป — ออกจากโหมดแล้วคืนให้
         self.outpaint_plan = None  # {"aspect","expand","position"} — ตั้งจากปุ่มขยายขอบ
         self.out_dir = load_out_dir()
         self.switch_requested = False  # launcher (genjab.py) อ่านหลังปิดหน้าต่าง
@@ -142,7 +144,7 @@ class App(ctk.CTk):
                       fg_color="transparent", border_width=1,
                       command=self.on_switch_backend).pack(fill="x", padx=16, pady=(0, 10))
 
-        self.mode_btn = ctk.CTkSegmentedButton(side, values=[MODE_TXT, MODE_CONVERT],
+        self.mode_btn = ctk.CTkSegmentedButton(side, values=[MODE_TXT, MODE_CONVERT, MODE_EDIT],
                                                    font=BODY_FONT, command=self.on_mode_change)
         self.mode_btn.set(MODE_TXT)
         self.mode_btn.pack(fill="x", padx=16, pady=(0, 8))
@@ -184,7 +186,7 @@ class App(ctk.CTk):
         self.control_strength.set(0.9)
         self.control_strength.pack(side="right", padx=(6, 4))
 
-        # แผงโหมดแปลงรูป — สร้างไว้ก่อน ยังไม่ pack (ให้ _apply_mode โชว์/ซ่อน)
+        # แผงโหมดแปลงรูป/แก้รูป — สร้างไว้ก่อน ยังไม่ pack (ให้ _apply_mode โชว์/ซ่อน)
         self.convert_frame = ctk.CTkFrame(side, fg_color="transparent")
         ctk.CTkLabel(self.convert_frame, text="รูปต้นฉบับ", font=HEAD_FONT).pack(anchor="w")
         init_row = ctk.CTkFrame(self.convert_frame, fg_color="transparent")
@@ -194,59 +196,80 @@ class App(ctk.CTk):
         self.init_label.pack(side="left", fill="x", expand=True, padx=(0, 8))
         ctk.CTkButton(init_row, text="เลือก...", width=70, command=self.on_pick_init).pack(side="right")
         self.init_img_path = ""
-        ctk.CTkLabel(self.convert_frame, text="สไตล์เทศกาล", font=HEAD_FONT).pack(anchor="w")
-        self.style = ctk.CTkOptionMenu(self.convert_frame, values=[NO_STYLE] + list(STYLE_PRESETS),
+        # เฉพาะโหมดแก้รูป: วิธีใช้ + รูปอ้างอิงเพิ่ม
+        self.refs_frame = ctk.CTkFrame(self.convert_frame, fg_color="transparent")
+        ctk.CTkLabel(self.refs_frame, text="พิมพ์คำสั่งในช่องคำบรรยาย เช่น \"ใส่ผ้าพันคอสีแดงให้แมว\" "
+                                           "ส่วนที่ไม่ได้สั่งจะคงเดิม",
+                     font=BODY_FONT, wraplength=260, justify="left", anchor="w").pack(fill="x", pady=(0, 4))
+        ctk.CTkLabel(self.refs_frame, text=f"รูปอ้างอิงเพิ่ม (ไม่เกิน {EDIT_MAX_REFS})",
+                     font=HEAD_FONT).pack(anchor="w")
+        refs_row = ctk.CTkFrame(self.refs_frame, fg_color="transparent")
+        refs_row.pack(fill="x", pady=(0, 6))
+        self.refs_label = ctk.CTkLabel(refs_row, text="ไม่ใช้", font=BODY_FONT, anchor="w",
+                                       wraplength=130, justify="left")
+        self.refs_label.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ctk.CTkButton(refs_row, text="ล้าง", width=50,
+                      command=lambda: self._set_refs([])).pack(side="right")
+        ctk.CTkButton(refs_row, text="เพิ่ม...", width=70,
+                      command=self.on_pick_refs).pack(side="right", padx=(0, 6))
+        # เฉพาะโหมดแปลงรูป
+        self.restyle_frame = ctk.CTkFrame(self.convert_frame, fg_color="transparent")
+        ctk.CTkLabel(self.restyle_frame, text="สไตล์เทศกาล", font=HEAD_FONT).pack(anchor="w")
+        self.style = ctk.CTkOptionMenu(self.restyle_frame, values=[NO_STYLE] + list(STYLE_PRESETS),
                                        font=BODY_FONT, width=268)
         self.style.set(NO_STYLE)
         self.style.pack(pady=(0, 4))
-        str_row = ctk.CTkFrame(self.convert_frame, fg_color="transparent")
+        str_row = ctk.CTkFrame(self.restyle_frame, fg_color="transparent")
         str_row.pack(fill="x")
         ctk.CTkLabel(str_row, text="ความแรงแปลงรูป (น้อย = คงเดิม)", font=HEAD_FONT).pack(side="left")
         self.strength_val = ctk.CTkLabel(str_row, text="0.6", font=BODY_FONT, width=30)
         self.strength_val.pack(side="right")
-        self.strength = ctk.CTkSlider(self.convert_frame, from_=0.1, to=0.9, number_of_steps=8,
+        self.strength = ctk.CTkSlider(self.restyle_frame, from_=0.1, to=0.9, number_of_steps=8,
                                       command=self.on_strength)
         self.strength.set(0.6)
         self.strength.pack(fill="x", pady=(0, 6))
-        self.keep_face = ctk.CTkCheckBox(self.convert_frame, text="คงหน้าเดิม (เฉพาะโมเดล SDXL)",
+        self.keep_face = ctk.CTkCheckBox(self.restyle_frame, text="คงหน้าเดิม (เฉพาะโมเดล SDXL)",
                                          font=BODY_FONT)
         self.keep_face.pack(anchor="w", pady=(0, 4))
-        face_row = ctk.CTkFrame(self.convert_frame, fg_color="transparent")
+        face_row = ctk.CTkFrame(self.restyle_frame, fg_color="transparent")
         face_row.pack(fill="x")
         ctk.CTkLabel(face_row, text="แรงคงหน้า", font=HEAD_FONT).pack(side="left")
         self.face_strength_val = ctk.CTkLabel(face_row, text="0.6", font=BODY_FONT, width=30)
         self.face_strength_val.pack(side="right")
-        self.face_strength = ctk.CTkSlider(self.convert_frame, from_=0.2, to=1.0, number_of_steps=8,
+        self.face_strength = ctk.CTkSlider(self.restyle_frame, from_=0.2, to=1.0, number_of_steps=8,
                                            command=self.on_face_strength)
         self.face_strength.set(0.6)
         self.face_strength.pack(fill="x", pady=(0, 6))
-        ctk.CTkLabel(self.convert_frame, text="แก้เฉพาะจุด (inpaint)", font=HEAD_FONT).pack(anchor="w")
+        self.mask_head = ctk.CTkLabel(self.convert_frame, text="แก้เฉพาะจุด (inpaint)", font=HEAD_FONT)
+        self.mask_head.pack(anchor="w")
         mask_row = ctk.CTkFrame(self.convert_frame, fg_color="transparent")
         mask_row.pack(fill="x", pady=(0, 6))
-        self.mask_label = ctk.CTkLabel(mask_row, text="ไม่ใช้ (แปลงทั้งรูป)", font=BODY_FONT, anchor="w")
+        self.mask_label = ctk.CTkLabel(mask_row, text="ไม่ใช้ (ทั้งรูป)", font=BODY_FONT, anchor="w")
         self.mask_label.pack(side="left", fill="x", expand=True, padx=(0, 8))
         ctk.CTkButton(mask_row, text="ล้าง", width=50, command=self.on_clear_mask).pack(side="right")
-        ctk.CTkButton(mask_row, text="ขยายขอบ...", width=80,
-                      command=self.on_outpaint).pack(side="right", padx=(0, 6))
+        self.outpaint_btn = ctk.CTkButton(mask_row, text="ขยายขอบ...", width=80,
+                                          command=self.on_outpaint)
+        self.outpaint_btn.pack(side="right", padx=(0, 6))
         ctk.CTkButton(mask_row, text="ระบาย...", width=70,
                       command=self.on_paint_mask).pack(side="right", padx=(0, 6))
-        ctk.CTkLabel(self.convert_frame, text="ความยาวคลิป (วินาที)", font=HEAD_FONT).pack(anchor="w")
-        self.extend_secs = ctk.CTkSegmentedButton(self.convert_frame, values=list(EXTEND_DURATIONS),
+        self.clip_frame = ctk.CTkFrame(self.convert_frame, fg_color="transparent")  # เฉพาะโหมดแปลงรูป
+        ctk.CTkLabel(self.clip_frame, text="ความยาวคลิป (วินาที)", font=HEAD_FONT).pack(anchor="w")
+        self.extend_secs = ctk.CTkSegmentedButton(self.clip_frame, values=list(EXTEND_DURATIONS),
                                                   font=BODY_FONT)
         self.extend_secs.set("1")
         self.extend_secs.pack(fill="x", pady=(0, 6))
-        self.animate_btn = ctk.CTkButton(self.convert_frame, text="ทำภาพขยับได้ (~2 นาที/คลิป)",
+        self.animate_btn = ctk.CTkButton(self.clip_frame, text="ทำภาพขยับได้ (~2 นาที/คลิป)",
                                          font=("Segoe UI", 13, "bold"), height=36,
                                          fg_color=ACCENT, hover_color=ACCENT_HOVER,
                                          command=self.on_animate)
         self.animate_btn.pack(fill="x", pady=(0, 6))
-        ctk.CTkLabel(self.convert_frame, text="FPS restyle (ยิ่งน้อยยิ่งเร็ว)", font=HEAD_FONT).pack(anchor="w")
-        self.restyle_fps = ctk.CTkSegmentedButton(self.convert_frame,
+        ctk.CTkLabel(self.clip_frame, text="FPS restyle (ยิ่งน้อยยิ่งเร็ว)", font=HEAD_FONT).pack(anchor="w")
+        self.restyle_fps = ctk.CTkSegmentedButton(self.clip_frame,
                                                  values=[str(f) for f in RESTYLE_FPS_CHOICES],
                                                  font=BODY_FONT)
         self.restyle_fps.set("8")
         self.restyle_fps.pack(fill="x", pady=(0, 6))
-        self.restyle_btn = ctk.CTkButton(self.convert_frame, text="วิดีโอจริง → 3D การ์ตูน (restyle ทั้งคลิป)",
+        self.restyle_btn = ctk.CTkButton(self.clip_frame, text="วิดีโอจริง → 3D การ์ตูน (restyle ทั้งคลิป)",
                                          font=("Segoe UI", 13, "bold"), height=36,
                                          fg_color=ACCENT, hover_color=ACCENT_HOVER,
                                          command=self.on_restyle)
@@ -639,12 +662,41 @@ class App(ctk.CTk):
             self.display(self.current_img, self.img_name.cget("text"))
 
     def on_mode_change(self, choice):
+        """เข้าโหมดแก้รูป = สลับไปโมเดลที่แก้รูปได้ให้เอง, ออกจากโหมด = คืนโมเดล/ค่าเดิม."""
+        mid = model_id(self.model.get())
+        if choice == MODE_EDIT and mid not in EDIT_MODELS:
+            self._before_edit = {k: getattr(self, k).get() for k in ("model", "size", "steps", "cfg", "lora")}
+            self.lora.set("(ไม่ใช้)")
+            label = model_label(EDIT_MODELS[0])
+            self.model.set(label)
+            self.status.configure(text=f"โหมดแก้รูปใช้โมเดล {label} — สลับให้แล้ว")
+            self.on_model_change(label)
+        elif choice != MODE_EDIT and self._before_edit:
+            old, self._before_edit = self._before_edit, None
+            if mid in EDIT_MODELS:
+                self.model.set(old["model"])
+                self.on_model_change(old["model"])
+                for k in ("size", "steps", "cfg", "lora"):
+                    getattr(self, k).set(old[k])
+                self.on_steps(old["steps"])
+                self.on_cfg(old["cfg"])
         self._apply_mode()
 
     def _apply_mode(self):
         """โชว์/ซ่อนแผงแปลงรูป + เปลี่ยนชื่อปุ่มตามโหมด — ปุ่มโหมดกับ restore ใช้ร่วมกัน."""
-        convert = self.mode_btn.get() == MODE_CONVERT
-        if convert:
+        mode = self.mode_btn.get()
+        edit = mode == MODE_EDIT
+        convert = mode == MODE_CONVERT
+        if edit:
+            self.restyle_frame.pack_forget()
+            self.clip_frame.pack_forget()
+            self.refs_frame.pack(fill="x", before=self.mask_head)
+        else:
+            self.refs_frame.pack_forget()
+            self.restyle_frame.pack(fill="x", before=self.mask_head)
+            self.clip_frame.pack(fill="x")
+        self.outpaint_btn.configure(state="disabled" if edit else "normal")
+        if convert or edit:
             self.control_frame.pack_forget()
             self.convert_frame.pack(fill="x", padx=16, pady=(0, 8), before=self.btn)
         else:
@@ -654,7 +706,7 @@ class App(ctk.CTk):
         if mid in VIDEO_MODELS:
             self.btn.configure(text="เจนวิดีโอ")
         else:
-            self.btn.configure(text=MODE_CONVERT if convert else MODE_TXT)
+            self.btn.configure(text=mode if convert or edit else MODE_TXT)
 
     def on_strength(self, v):
         self.strength_val.configure(text=f"{float(v):.1f}")
@@ -697,6 +749,21 @@ class App(ctk.CTk):
         self.on_clear_mask()  # มาสก์เก่าระบายไว้กับรูปอื่น
         self.current_path = None  # กันปุ่มลบไปลบรูปต้นฉบับของ user
         self.display(img, os.path.basename(p))
+
+    def on_pick_refs(self):
+        """เลือกรูปอ้างอิงเพิ่มของโหมดแก้รูป (เลือกทีเดียวหลายรูปได้)."""
+        ps = filedialog.askopenfilenames(
+            parent=self, title="เลือกรูปอ้างอิงเพิ่ม",
+            filetypes=[("รูปภาพ", "*.png *.jpg *.jpeg *.webp *.bmp"), ("ทั้งหมด", "*.*")])
+        if ps:
+            self._set_refs(self.edit_refs + [p for p in ps if p not in self.edit_refs])
+
+    def _set_refs(self, paths):
+        if len(paths) > EDIT_MAX_REFS:
+            self.status.configure(text=f"รูปอ้างอิงเพิ่มได้ไม่เกิน {EDIT_MAX_REFS} รูป — ใช้ {EDIT_MAX_REFS} รูปแรก")
+        self.edit_refs = list(paths)[:EDIT_MAX_REFS]
+        self.refs_label.configure(
+            text="\n".join(os.path.basename(p) for p in self.edit_refs) or "ไม่ใช้")
 
     def on_lora(self, v):
         self.lora_val.configure(text=f"{float(v):.1f}")
@@ -771,7 +838,8 @@ class App(ctk.CTk):
                                             "เลือก (ไม่ใช้) หรือ LoRA ของรุ่นนี้ก่อน")
             return
         convert = self.mode_btn.get() == MODE_CONVERT
-        init_path = self.init_img_path.strip() if convert else ""
+        edit = self.mode_btn.get() == MODE_EDIT
+        init_path = self.init_img_path.strip() if convert or edit else ""
         keep_face = bool(self.keep_face.get()) if convert else False
         if convert:
             if model in VIDEO_MODELS:
@@ -793,12 +861,23 @@ class App(ctk.CTk):
             if not init_path or not os.path.isfile(init_path):
                 messagebox.showwarning("เตือน", "เลือกรูปต้นฉบับก่อน (ปุ่ม เลือก...)")
                 return
+        if edit:
+            if model not in EDIT_MODELS:
+                names = ", ".join(model_label(m) for m in EDIT_MODELS)
+                messagebox.showwarning("เตือน", f"โหมดแก้รูปใช้ได้กับ {names} — เปลี่ยนโมเดลก่อน")
+                return
+            if lora:
+                messagebox.showwarning("เตือน", "โหมดแก้รูปยังใช้ LoRA ไม่ได้ — เลือก (ไม่ใช้) ก่อน")
+                return
+            if not init_path or not os.path.isfile(init_path):
+                messagebox.showwarning("เตือน", "เลือกรูปต้นฉบับก่อน (ปุ่ม เลือก...)")
+                return
         try:
             count = int(self.count.get())
         except ValueError:
             count = 1
         control = None
-        use_control = (not convert and getattr(self, "control_path", "")
+        use_control = (not convert and not edit and getattr(self, "control_path", "")
                        and model not in VIDEO_MODELS and not model.startswith("comfy-"))
         if use_control:
             if not supports_controlnet(model):
@@ -809,7 +888,7 @@ class App(ctk.CTk):
                        "strength": round(float(self.control_strength.get()), 2)}
         meta = self.collect_settings()
         save_settings(meta)  # จำ engine ที่ผู้ใช้เลือก ไม่ใช่ตัวที่สลับให้ตอนคงหน้าเดิม
-        hires = HIRES_SCALE if meta["hires"] and not convert and supports_hires(model) else None
+        hires = HIRES_SCALE if meta["hires"] and not convert and not edit and supports_hires(model) else None
         hires_note = " (โมเดล/โหมดนี้ใช้ hires-fix ไม่ได้ — ข้ามให้)" if meta["hires"] and not hires else ""
         meta["hires"] = bool(hires)  # PNG ฝังตามที่ใช้จริง
         meta["engine"] = engine  # PNG ฝัง engine ที่เจนจริง
@@ -865,6 +944,22 @@ class App(ctk.CTk):
                              kwargs={"meta": meta}, daemon=True).start()
             return
         self.btn.configure(state="disabled")
+        if edit:
+            mask = self.mask_path if self.mask_img is not None else None
+            if mask:
+                self.mask_img.save(mask)
+                meta["inpaint"] = True
+            refs = list(self.edit_refs)
+            if refs:
+                meta["edit_refs"] = refs
+            self.status.configure(text=("กำลังแก้รูป..." if count <= 1 else f"กำลังแก้ {count} รูป...")
+                                  + hires_note)
+            self.progress.start()
+            threading.Thread(target=self.work_edit,
+                             args=(init_path, prompt, refs, mask, steps, seed, size, cfg,
+                                   negative, model, count, self.cancel_event),
+                             kwargs={"meta": meta, "engine": engine}, daemon=True).start()
+            return
         if convert:
             strength = round(float(self.strength.get()), 2)
             styled_prompt, styled_negative = apply_style(prompt, negative, self.style.get())
@@ -1358,6 +1453,30 @@ class App(ctk.CTk):
         except Exception as e:  # noqa: BLE001
             self.after(0, self.show_error, str(e))
 
+    def work_edit(self, init_path, prompt, refs, mask, steps, seed, size, cfg, negative, model,
+                  count=1, cancel_event=None, meta=None, engine=None):
+        """แก้รูปตามคำสั่ง (เธรดแยก)."""
+        try:
+            os.makedirs(self.out_dir, exist_ok=True)
+            saved = []
+            for i, path in enumerate(next_paths(self.out_dir, count)):
+                s = (seed + i) % 2**31 if seed is not None else None
+                img, used_seed = edit_image(
+                    init_path, prompt, refs=refs, mask=mask, steps=steps, guidance=cfg,
+                    size=size, seed=s, negative=negative, model=model,
+                    cancel_event=cancel_event, engine=engine,
+                    on_preview=App._preview_cb(self, cancel_event))
+                save_png(img, path, gen_params(meta, used_seed) if meta else None)
+                saved.append((img, path, used_seed))
+            if len(saved) > 1:
+                self.after(0, self.show_batch_result, saved)
+            else:
+                self.after(0, self.show_result, *saved[0])
+        except GenerationCancelled:
+            self.after(0, self.show_cancelled)
+        except Exception as e:  # noqa: BLE001
+            self.after(0, self.show_error, str(e))
+
     def work_comfy_img2img(self, init_path, prompt, strength, steps, seed, size, cfg,
                            negative, model, count=1, lora=None, lora_strength=1.0,
                            mask=None, cancel_event=None, meta=None):
@@ -1683,6 +1802,8 @@ class App(ctk.CTk):
             self.status.configure(text="รูปนี้ไม่มีค่าที่บันทึกไว้ (เจนก่อนมีฟีเจอร์นี้ หรือมาจากที่อื่น)")
             return
         self._restore_settings(params_to_settings(params, self.collect_settings()))
+        if params.get("mode") == MODE_EDIT:
+            self._set_refs([r for r in params.get("edit_refs") or [] if os.path.isfile(str(r))])
         if params.get("inpaint"):
             self.status.configure(text=f"ดึงค่าจาก {os.path.basename(self.current_path)} แล้ว "
                                        "— รูปนี้แก้เฉพาะจุด ต้องระบายมาสก์ใหม่")
@@ -1798,13 +1919,16 @@ class App(ctk.CTk):
         self.mask_img = mask
         self.outpaint_plan = None  # มาสก์มือชนะแผนขยายขอบ
         self.mask_label.configure(text=f"ระบายแล้ว {mask_coverage(mask) * 100:.0f}% — แก้เฉพาะจุดนั้น")
-        self.status.configure(text="ตั้งมาสก์แล้ว — กดแปลงรูปเพื่อเจนใหม่เฉพาะส่วนที่ระบาย "
-                                   "(ความแรงสูง ~0.8 เปลี่ยนชัดกว่า)")
+        if self.mode_btn.get() == MODE_EDIT:
+            self.status.configure(text="ตั้งมาสก์แล้ว — กดแก้รูปเพื่อแก้เฉพาะส่วนที่ระบาย นอกนั้นคงเดิม")
+        else:
+            self.status.configure(text="ตั้งมาสก์แล้ว — กดแปลงรูปเพื่อเจนใหม่เฉพาะส่วนที่ระบาย "
+                                       "(ความแรงสูง ~0.8 เปลี่ยนชัดกว่า)")
 
     def on_clear_mask(self):
         self.mask_img = None
         self.outpaint_plan = None
-        self.mask_label.configure(text="ไม่ใช้ (แปลงทั้งรูป)")
+        self.mask_label.configure(text="ไม่ใช้ (ทั้งรูป)")
 
     def on_outpaint(self):
         """ตั้งแผนขยายขอบ — เปิดไดอะล็อกถามสัดส่วน/ขยาย/ตำแหน่ง แล้วตรวจว่าเติมได้จริง."""

@@ -23,20 +23,25 @@ release → แตกไฟล์ → รัน `--help` + เทียบแฟ
 """
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(ROOT, "update.log")
 HELP_PATH = os.path.join(ROOT, "sdcli-help.txt")
+LOCK_PATH = os.path.join(ROOT, "update.lock")  # กันรันซ้อน (Scheduled Task + รันมือ)
+LOCK_STALE_SECS = 3 * 3600  # ล็อกเก่ากว่านี้ถือว่าค้าง (smoke 2 ช่อง ~20 นาที + โหลด)
 FAILED_PATH = os.path.join(ROOT, "update_failed.json")  # {"vulkan-1300": จำนวนครั้งที่ไม่ผ่าน}
 MAX_BUILD_TRIES = 3  # บิลด์เดิมไม่ผ่านครบเท่านี้เลิกโหลดซ้ำ รอรุ่นถัดไป (rocm ก้อนละ ~300MB)
 GITIGNORE_PATH = os.path.join(ROOT, ".gitignore")
@@ -55,6 +60,8 @@ OPTIONAL_PREFIXES = ("--ip-adapter", "--image-preprocess")
 FLAG_SOURCES = ("generate.py", "model_catalog.py", "appcore.py", "sd_server.py")
 LOG_KEEP_BYTES = 200 * 1024
 DOWNLOAD_SLACK_BYTES = 512 * 1024 * 1024  # เผื่อที่แตกไฟล์ + ไฟล์ชั่วคราว
+DOWNLOAD_STALL_TRIES = 5  # ต่อใหม่แล้วไม่ได้ข้อมูลเพิ่มติดกันเท่านี้ = ยอมแพ้
+DOWNLOAD_MAX_CONNECTS = 200
 
 
 def log(msg):
@@ -223,22 +230,56 @@ def check_free_space(path, need, label):
 
 
 def download_asset(asset, dest):
-    """โหลด asset + ตรวจขนาด/sha256 เทียบ digest ของ release."""
+    """โหลด asset + ตรวจขนาด/sha256 เทียบ digest ของ release.
+
+    หลุดกลางทางโหลดต่อจากจุดเดิม (HTTP Range) — ยอมแพ้เมื่อไม่คืบหน้าติดกัน
+    DOWNLOAD_STALL_TRIES ครั้ง หรือต่อใหม่ครบ DOWNLOAD_MAX_CONNECTS."""
     url, want_size = asset["browser_download_url"], asset.get("size", 0)
     digest = (asset.get("digest") or "").replace("sha256:", "")
-    req = urllib.request.Request(url, headers={"User-Agent": "GenJab-update-check"})
     h = hashlib.sha256()
-    got = 0
-    with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as fh:
+    got = stalls = connects = 0
+    last = None
+    with open(dest, "wb") as fh:
         while True:
-            chunk = r.read(1024 * 1024)
-            if not chunk:
+            connects += 1
+            before = got
+            headers = {"User-Agent": "GenJab-update-check"}
+            if got:
+                headers["Range"] = f"bytes={got}-"
+            try:
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    if got and r.status != 206:  # เซิร์ฟเวอร์ไม่รับ Range ส่งมาทั้งไฟล์ — เริ่มใหม่
+                        fh.seek(0)
+                        fh.truncate()
+                        h = hashlib.sha256()
+                        got = 0
+                    if not want_size:  # API ไม่บอกขนาด — ใช้ที่เซิร์ฟเวอร์แจ้งแทน
+                        want_size = int(r.headers.get("Content-Length") or 0)
+                    while True:
+                        chunk = r.read(64 * 1024)
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+                        h.update(chunk)
+                        got += len(chunk)
+                last = None
+            except (urllib.error.URLError, http.client.HTTPException,
+                    ConnectionError, TimeoutError, ssl.SSLError) as e:
+                last = e
+            if got >= want_size if want_size else last is None:
                 break
-            fh.write(chunk)
-            h.update(chunk)
-            got += len(chunk)
+            stalls = 0 if got > before else stalls + 1
+            if stalls >= DOWNLOAD_STALL_TRIES or connects >= DOWNLOAD_MAX_CONNECTS:
+                break
+            time.sleep(min(30, 2 ** stalls))
+    if connects > 1:
+        log(f"โหลดหลุดกลางทาง ต่อใหม่ {connects - 1} ครั้ง (ได้ {got}/{want_size} bytes)")
     if want_size and got != want_size:
-        raise RuntimeError(f"{dest} ขนาด {got} ไม่ตรง {want_size} (โหลดไม่ครบ?)")
+        raise RuntimeError(f"{dest} ขนาด {got} ไม่ตรง {want_size} (โหลดไม่ครบ?"
+                           + (f" {last}" if last else "") + ")")
+    if last is not None and not want_size:
+        raise RuntimeError(f"{dest} โหลดไม่สำเร็จ: {last}")
     if digest and h.hexdigest() != digest:
         raise RuntimeError(f"{dest} sha256 ไม่ตรง digest ของ release")
     return got
@@ -472,6 +513,67 @@ def prune_old_engines():
     return "บิลด์เก่าไม่มีอะไรให้ลบ"
 
 
+def _pid_alive(pid):
+    """โปรเซส pid ยังรันอยู่ไหม — เช็กไม่ได้ถือว่ายังอยู่ (ปลอดภัยไว้ก่อน)."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ctypes.GetLastError() == 5  # ACCESS_DENIED = มีอยู่แต่เปิดไม่ได้
+        try:
+            code = ctypes.c_ulong()
+            if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+                return True
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def acquire_lock(path=None):
+    """จองสิทธิ์รันคนเดียว — คืน True ถ้าได้, False ถ้ามีรอบอื่นรันอยู่.
+
+    ล็อกที่โปรเซสเจ้าของตายแล้วหรือเก่าเกิน LOCK_STALE_SECS ยึดคืนได้."""
+    path = path or LOCK_PATH
+    for _ in range(2):
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    pid = int(fh.read().strip() or 0)
+                age = time.time() - os.path.getmtime(path)
+            except (OSError, ValueError):
+                pid, age = 0, LOCK_STALE_SECS + 1
+            if pid == os.getpid() or (_pid_alive(pid) and age < LOCK_STALE_SECS):
+                return False
+            try:
+                os.remove(path)
+            except OSError:
+                return False
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(str(os.getpid()))
+        return True
+    return False
+
+
+def release_lock(path=None):
+    try:
+        os.remove(path or LOCK_PATH)
+    except OSError:
+        pass
+
+
 def load_failed():
     """บิลด์ที่เคยไม่ผ่าน {"vulkan-1300": ครั้ง} — ไฟล์ไม่มี/พังคืน {}."""
     try:
@@ -575,7 +677,7 @@ def sdcli_update(check_only=False, skip_smoke=False, no_switch=False, no_prune=F
         return ["ข้าม sd-cli: ไม่เจอ release ที่มี asset ครบ"]
     n, _sha, assets = rel
     log(f"release ล่าสุด: master-{n}")
-    ensure_gitignore(["update.log", "update_failed.json"])
+    ensure_gitignore(["update.log", "update_failed.json", "update.lock"])
     out, errors = [], []
 
     def channel(*args):  # ช่องหนึ่งพังต้องไม่ขวางอีกช่อง
@@ -608,8 +710,7 @@ def sdcli_update(check_only=False, skip_smoke=False, no_switch=False, no_prune=F
             _prune_msg = prune_old_engines()
         except Exception as e:  # noqa: BLE001 - ลบไม่ได้ห้ามพังรอบอัปเดต
             _prune_msg = f"ลบของเก่าล้มเหลว: {e}"
-        out.append(_prune_msg)
-        log(_prune_msg)
+        out.append(_prune_msg)  # main() log ให้เองแล้ว — ไม่ log ซ้ำที่นี่
     return out
 
 
@@ -624,6 +725,17 @@ def main(argv=None):
     ap.add_argument("--no-switch", action="store_true", help="ไม่สลับ env")
     ap.add_argument("--no-prune", action="store_true", help="เก็บ build เก่าไว้ทั้งหมด")
     args = ap.parse_args(argv)
+    if not args.check and not acquire_lock():
+        log("มีรอบอัปเดตอื่นรันอยู่ — ข้ามรอบนี้")
+        return 0
+    try:
+        return _run(args)
+    finally:
+        if not args.check:
+            release_lock()
+
+
+def _run(args):
     log("=== เริ่มเช็กอัพเดต ===")
     summaries, failed = [], False
     do_git = not args.sdcli_only

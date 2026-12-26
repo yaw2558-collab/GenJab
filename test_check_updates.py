@@ -6,6 +6,9 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_updates as cu
 
+# เทสห้ามเขียนลง update.log ตัวจริง (เคยทำให้ log มีบรรทัดลบบิลด์ปลอม)
+cu.LOG_PATH = os.path.join(tempfile.mkdtemp(prefix="genjab-upd-log-"), "update.log")
+
 N = 0
 
 
@@ -180,5 +183,115 @@ finally:
     os.environ.clear()
     os.environ.update(_old_env)
     _shutil.rmtree(_ftmp, ignore_errors=True)
+
+# acquire_lock: กันรันซ้อน — ล็อกของโปรเซสที่ยังอยู่กันไว้, ล็อกค้าง/โปรเซสตายยึดคืนได้
+_ltmp = tempfile.mkdtemp(prefix="genjab-lock-test-")
+_lock = os.path.join(_ltmp, "update.lock")
+try:
+    check("lock first", cu.acquire_lock(_lock))
+    check("lock busy (same pid)", not cu.acquire_lock(_lock))
+    cu.release_lock(_lock)
+    check("lock released", not os.path.exists(_lock))
+    import subprocess as _sp
+    _p = _sp.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        with open(_lock, "w") as _fh:
+            _fh.write(str(_p.pid))
+        check("pid alive", cu._pid_alive(_p.pid))
+        check("lock held by live proc", not cu.acquire_lock(_lock))
+        _old = os.path.getmtime(_lock) - cu.LOCK_STALE_SECS - 10
+        os.utime(_lock, (_old, _old))
+        check("stale lock taken", cu.acquire_lock(_lock))
+        cu.release_lock(_lock)
+    finally:
+        _p.kill()
+        _p.wait()
+    with open(_lock, "w") as _fh:
+        _fh.write(str(_p.pid))
+    check("pid dead", not cu._pid_alive(_p.pid))
+    check("dead-owner lock taken", cu.acquire_lock(_lock))
+    cu.release_lock(_lock)
+    with open(_lock, "w") as _fh:
+        _fh.write("garbage")
+    check("corrupt lock taken", cu.acquire_lock(_lock))
+    # main(): มีรอบอื่นถือล็อกอยู่ → ข้ามเงียบ ๆ ไม่แตะอะไร
+    _saved_lock = cu.LOCK_PATH
+    cu.LOCK_PATH = _lock
+    _calls = []
+    _saved_run = cu._run
+    cu._run = lambda a: _calls.append(a) or 0
+    try:
+        check("main skips when locked", cu.main(["--sdcli-only"]) == 0 and _calls == []
+              and os.path.exists(_lock))
+        cu.release_lock(_lock)
+        check("main runs + releases", cu.main(["--sdcli-only"]) == 0 and len(_calls) == 1
+              and not os.path.exists(_lock))
+    finally:
+        cu._run = _saved_run
+        cu.LOCK_PATH = _saved_lock
+finally:
+    _shutil.rmtree(_ltmp, ignore_errors=True)
+
+# download_asset: หลุดกลางทางต้องโหลดต่อ (เซิร์ฟเวอร์ปลอม ไม่ใช้เน็ต)
+import hashlib as _hl
+import io as _io
+
+_data = bytes(range(256)) * 40
+_ranges = []
+
+
+class _Resp(_io.BytesIO):
+    def __init__(self, body, status):
+        super().__init__(body)
+        self.status = status
+        self.headers = {}
+
+
+def _server(per_conn, support_range=True):
+    def _open(req, timeout=None):
+        rng = req.get_header("Range")
+        _ranges.append(rng)
+        start = int(rng[6:-1]) if rng and support_range else 0
+        if per_conn == 0:
+            raise cu.urllib.error.URLError("down")
+        n = per_conn if support_range or not rng else len(_data)
+        return _Resp(_data[start:start + n], 206 if start else 200)
+    return _open
+
+
+_dl_saved = (cu.urllib.request.urlopen, cu.time.sleep)
+_dl_dir = tempfile.mkdtemp(prefix="genjab-dl-")
+_dl = os.path.join(_dl_dir, "a.zip")
+_asset = {"browser_download_url": "https://x/a.zip", "size": len(_data),
+          "digest": "sha256:" + _hl.sha256(_data).hexdigest()}
+
+
+def _dl_error(asset):
+    try:
+        cu.download_asset(asset, _dl)
+    except RuntimeError as e:
+        return str(e)
+    return ""
+
+
+try:
+    cu.time.sleep = lambda s: None
+    cu.urllib.request.urlopen = _server(3000)
+    check("download resumes", cu.download_asset(_asset, _dl) == len(_data)
+          and open(_dl, "rb").read() == _data
+          and _ranges == [None, "bytes=3000-", "bytes=6000-", "bytes=9000-"])
+    cu.urllib.request.urlopen = _server(3000, support_range=False)
+    check("download restarts without range", cu.download_asset(_asset, _dl) == len(_data)
+          and open(_dl, "rb").read() == _data)
+    _ranges.clear()
+    cu.urllib.request.urlopen = _server(0)
+    check("download gives up when stalled", "ไม่ตรง" in _dl_error(_asset)
+          and len(_ranges) == cu.DOWNLOAD_STALL_TRIES)
+    cu.urllib.request.urlopen = _server(3000)
+    check("download bad sha rejected",
+          "sha256" in _dl_error(dict(_asset, digest="sha256:" + "0" * 64)))
+finally:
+    cu.urllib.request.urlopen, cu.time.sleep = _dl_saved
+    __import__("shutil").rmtree(_dl_dir, ignore_errors=True)
 
 print(f"{N} tests OK")

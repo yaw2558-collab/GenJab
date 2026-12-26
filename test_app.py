@@ -554,6 +554,7 @@ def test_restore_settings_applies():
             count=W(), lora=W(), lora_strength=W(1.0), lora_val=W(),
             steps=W(4), steps_val=W(), cfg=W(1.0), cfg_val=W(), seed=W(),
             mode_btn=W(), convert_frame=W(), control_frame=W(), init_label=W(), style=W(),
+            refs_frame=W(), restyle_frame=W(), clip_frame=W(), mask_head=W(), outpaint_btn=W(),
             strength=W(0.6), strength_val=W(), btn=W(), size_label=W(),
             keep_face=W(), face_strength=W(0.6), face_strength_val=W(), extend_secs=W(),
             engine=W(), _engine_labels=[engine_label("amuse"), engine_label("alt")],
@@ -706,6 +707,46 @@ def test_app_img2img_wired():
                                            "Diwali", "Holi", "คาร์นิวัล"}
     assert (app.MODE_TXT, app.MODE_CONVERT) == ("เจนรูป", "แปลงรูป")
     assert app.IP_ADAPTER_MODELS == ("sdxl-turbo", "sdxl-base")
+
+
+def test_edit_mode():
+    """โหมดแก้รูป: ผ่าน normalize, สลับไปโมเดลที่แก้ได้ แล้วคืนโมเดล/ค่าเดิมตอนออก."""
+    import types
+    import app
+    import generate
+    from app import App, model_id, model_label
+    from appcore import normalize_settings
+    assert app.edit_image is generate.edit_image and app.MODE_EDIT == "แก้รูป"
+    assert normalize_settings({"mode": app.MODE_EDIT})["mode"] == app.MODE_EDIT
+
+    class W:
+        def __init__(self, v=None):
+            self.v = v
+            self.cfg = {}
+        def set(self, v):
+            self.v = v
+        def get(self):
+            return self.v
+        def configure(self, **kw):
+            self.cfg.update(kw)
+
+    ns = types.SimpleNamespace(model=W(model_label("sd-turbo")), size=W("256"), steps=W(7), cfg=W(2.5),
+                               steps_val=W(), cfg_val=W(), size_label=W(), lora=W("my-lora"), status=W(),
+                               refs_label=W(), edit_refs=[], _before_edit=None, _apply_mode=lambda: None)
+    ns.on_model_change = lambda c: App.on_model_change(ns, c)
+    ns.on_steps = lambda v: App.on_steps(ns, v)
+    ns.on_cfg = lambda v: App.on_cfg(ns, v)
+    App.on_mode_change(ns, app.MODE_EDIT)
+    assert model_id(ns.model.v) == app.EDIT_MODELS[0]
+    assert (ns.size.v, ns.lora.v) == ("1024", "(ไม่ใช้)")
+    App.on_mode_change(ns, app.MODE_TXT)
+    assert model_id(ns.model.v) == "sd-turbo" and ns._before_edit is None
+    assert (ns.size.v, ns.steps.v, ns.cfg.v, ns.lora.v) == ("256", 7, 2.5, "my-lora")
+    assert ns.steps_val.cfg["text"] == "7"
+    App._set_refs(ns, ["a.png", "b.png", "c.png", "d.png"])
+    assert ns.edit_refs == ["a.png", "b.png", "c.png"] and "a.png" in ns.refs_label.cfg["text"]
+    App._set_refs(ns, [])
+    assert ns.edit_refs == [] and ns.refs_label.cfg["text"] == "ไม่ใช้"
 
 
 def test_app_img2vid_wired():
@@ -1377,6 +1418,7 @@ if __name__ == "__main__":
     test_on_cancel_sets_event()
     test_work_cancelled_shows_cancelled()
     test_app_img2img_wired()
+    test_edit_mode()
     test_app_img2vid_wired()
     test_flow_url()
     test_copy_to_flow()

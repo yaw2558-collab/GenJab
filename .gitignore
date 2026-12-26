@@ -22,6 +22,15 @@ dual_settings.json
 sdcli-*/
 update.log
 update_failed.json
+update.lock
 local3d-env/
 local3d-src/
 runtime/
+# local backups, install logs, scratch files
+*.amusebak
+*.amusewire2bak
+*.localbak-*
+install*.log
+x.wav
+# TripoSR weights (downloaded, ~1.6 GB)
+local3d-models/

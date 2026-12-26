@@ -2542,6 +2542,113 @@ def test_img2img_mask_argv():
     assert seen == {"mask_size": (200, 100), "mode": "L"}, seen
 
 
+def test_edit_image():
+    """แก้รูปตามคำสั่ง: argv --ref-image, ย่อรูปก่อนส่ง, นอกมาสก์คงพิกเซลเดิม, args ผิด raise ก่อนรัน."""
+    import os
+    import tempfile
+    import types
+    import generate
+    from PIL import Image
+    seen = []
+
+    def fake_run(cmd, cancel_event=None, preview=None):
+        refs = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-r"]
+        sizes = []
+        for r in refs:
+            with Image.open(r) as im:
+                sizes.append(im.size)
+        seen.append((cmd, sizes))
+        w, h = int(cmd[cmd.index("-W") + 1]), int(cmd[cmd.index("-H") + 1])
+        Image.new("RGB", (w, h), "blue").save(cmd[cmd.index("-o") + 1])
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    saved = {k: getattr(generate, k) for k in ("_run", "sd_cli_for", "engine_has", "model_files")}
+    with tempfile.TemporaryDirectory() as td:
+        init, ref, mask = (os.path.join(td, n) for n in ("in.png", "ref.png", "mask.png"))
+        Image.new("RGB", (2000, 1000), "red").save(init)
+        Image.new("RGB", (300, 300), "green").save(ref)
+        half = Image.new("L", (200, 100), 0)
+        half.paste(255, (0, 0, 100, 100))
+        half.save(mask)
+        generate._run = fake_run
+        generate.sd_cli_for = lambda engine=None, model=None: "sd-cli.exe"
+        generate.engine_has = lambda cli, kw: True
+        generate.model_files = lambda m: {"diffusion": "d.gguf", "llm": "l.gguf",
+                                          "llm_vision": "v.gguf", "vae": "a.safetensors"}
+        try:
+            img, seed = generate.edit_image(init, "add a hat", refs=[ref], size=512, seed=5)
+            cmd, sizes = seen[-1]
+            assert (img.size, seed) == ((512, 256), 5)
+            assert sizes == [(512, 256), (512, 512)], sizes  # ต้นฉบับมาก่อน แล้วรูปอ้างอิง
+            assert "--mask" not in cmd and "-i" not in cmd
+            assert cmd[cmd.index("--llm_vision") + 1] == "v.gguf"
+            img, _ = generate.edit_image(init, "add a hat", mask=mask, size=512, seed=5)
+            cmd, _ = seen[-1]
+            assert cmd[cmd.index("--strength") + 1] == "1.0" and "--mask" in cmd and "-i" in cmd
+            assert img.getpixel((50, 128)) == (0, 0, 255)  # ในมาสก์ = ของใหม่
+            assert img.getpixel((450, 128)) == (255, 0, 0)  # นอกมาสก์ = ของเดิม
+            n = len(seen)
+            nope = os.path.join(td, "nope.png")
+            for exc, kw in ((ValueError, {"model": "sd-turbo"}), (ValueError, {"prompt": "  "}),
+                            (ValueError, {"refs": [ref] * (generate.EDIT_MAX_REFS + 1)}),
+                            (FileNotFoundError, {"refs": [nope]}), (FileNotFoundError, {"mask": nope}),
+                            (FileNotFoundError, {"init_path": nope})):
+                try:
+                    generate.edit_image(**dict({"init_path": init, "prompt": "x"}, **kw))
+                except exc:
+                    pass
+                else:
+                    raise AssertionError(f"ควร raise {exc.__name__}: {kw}")
+            generate.engine_has = lambda cli, kw: False
+            try:
+                generate.edit_image(init, "x")
+            except RuntimeError as e:
+                assert "--ref-image" in str(e)
+            else:
+                raise AssertionError("engine ไม่มี --ref-image ต้อง raise")
+            assert len(seen) == n
+        finally:
+            for k, v in saved.items():
+                setattr(generate, k, v)
+
+
+def test_edit_cli():
+    """--edit: ค่าเริ่มโมเดล/ขนาดของโหมดแก้รูป และกันแฟล็กที่ใช้ร่วมกันไม่ได้."""
+    import contextlib
+    import io
+    import os
+    import sys
+    import tempfile
+    import generate
+    from PIL import Image
+    calls = []
+    real, argv = generate.edit_image, sys.argv
+    generate.edit_image = lambda *a, **kw: (calls.append((a, kw)), (Image.new("RGB", (8, 8)), 9))[1]
+    try:
+        with tempfile.TemporaryDirectory() as td, contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            out = os.path.join(td, "o.png")
+            sys.argv = ["generate.py", "add a hat", "--init-img", "a.png", "--edit",
+                        "--ref", "b.png", "--ref", "c.png", "-o", out]
+            generate.main()
+            assert os.path.isfile(out)
+            kw = calls[-1][1]
+            assert (kw["model"], kw["size"], kw["refs"]) == ("fibo2-turbo", 1024, ["b.png", "c.png"])
+            for bad in (["--edit"], ["--init-img", "a.png", "--ref", "b.png"],
+                        ["--init-img", "a.png", "--edit", "--outpaint"],
+                        ["--init-img", "a.png", "--edit", "--lora", "x"]):
+                sys.argv = ["generate.py", "x"] + bad
+                try:
+                    generate.main()
+                except SystemExit:
+                    pass
+                else:
+                    raise AssertionError(f"ควรปฏิเสธ {bad}")
+            assert len(calls) == 1
+    finally:
+        generate.edit_image, sys.argv = real, argv
+
+
 def test_upscale_argv_and_failures():
     import os
     import subprocess
@@ -2701,6 +2808,7 @@ def test_hires_txt2img():
 def test_backend_args():
     import os
     import subprocess
+    import tempfile
     import types
     import generate
     keys = ["GENJAB_BACKEND", "GENJAB_PARAMS_BACKEND", "GENJAB_SPLIT_MODE",
@@ -2757,9 +2865,52 @@ def test_backend_args():
                 returncode=0, stdout="Vulkan0\tGPU0\n", stderr="")
             generate._AUTO_BACKEND_CACHE.clear()
             assert generate.backend_args("auto.exe") == []
+            # run.bat ตั้งค่า 2 ใบไว้ แต่เครื่องมีใบเดียว → ไม่ส่ง (sd-cli หยุดถ้าไม่มี vulkan1)
+            os.environ["GENJAB_BACKEND"] = generate.GPU_DUAL_BACKEND
+            assert generate.backend_args("auto.exe") == []
+            # บิลด์ ROCm 2 ใบ → ใช้ชื่อ rocm แม้ env เขียน vulkan
+            subprocess.run = lambda *a, **k: types.SimpleNamespace(
+                returncode=0, stdout="ROCm0\tGPU0\nROCm1\tGPU1\nCPU\tCPU\n", stderr="")
+            generate._AUTO_BACKEND_CACHE.clear()
+            assert generate.backend_args("auto.exe") == ["--backend", "diffusion=rocm0,te=rocm1"]
+            # โมเดลที่ล็อก --backend เองไม่ถูกทับ
+            assert generate.backend_args("auto.exe", "minimax-h3-image") == []
+            # ต่อถึงคำสั่งเจนจริง + sd-server
+            seen = []
+            old_fn = {k: getattr(generate, k) for k in ("sd_cli_for", "model_files", "_run")}
+            old_srv = (generate.sd_server.server_exe_for, generate.sd_server.SERVER.generate)
+            try:
+                generate.sd_cli_for = lambda *a, **k: "auto.exe"
+                generate.model_files = lambda m: {"m": "x.safetensors"}
+                generate._run = lambda cmd, *a, **k: (seen.append(cmd), types.SimpleNamespace(
+                    returncode=1, stdout="", stderr="stop"))[1]
+                for fn in (lambda: generate.txt2img("p"), lambda: generate.txt2img_batch("p"),
+                           lambda: generate.txt2vid("p", "wan22-5b", output=os.path.join(tempfile.gettempdir(), "x.webm"))):
+                    try:
+                        fn()
+                    except RuntimeError:
+                        pass
+                generate.sd_server.server_exe_for = lambda c: "srv.exe"
+                generate.sd_server.SERVER.generate = lambda exe, ctx, *a, **k: (seen.append(ctx), [1])[1]
+                generate._server_gen("auto.exe", "sd-turbo", {"m": "x"}, "p", [], "", 64, 64, 1, 1, 1)
+            finally:
+                for k, v in old_fn.items():
+                    setattr(generate, k, v)
+                generate.sd_server.server_exe_for, generate.sd_server.SERVER.generate = old_srv
+            assert len(seen) == 4, len(seen)
+            for cmd in seen:
+                assert cmd[cmd.index("--backend") + 1] == "diffusion=rocm0,te=rocm1", cmd
             os.environ["GENJAB_BACKEND"] = ""
             generate._AUTO_BACKEND_CACHE.clear()
             assert generate.backend_args("auto.exe") == []
+            # โหมดใบเดียว: sd-server ต้องล็อกการ์ดแรก (ไม่งั้นสลับการ์ดทีละรูป)
+            for listing, want in (("ROCm0\tA\nROCm1\tB\n", ["--backend", "rocm0"]),
+                                  ("Vulkan0\tA\nVulkan1\tB\n", ["--backend", "vulkan0"]),
+                                  ("Vulkan0\tA\n", [])):
+                subprocess.run = lambda *a, _o=listing, **k: types.SimpleNamespace(
+                    returncode=0, stdout=_o, stderr="")
+                generate._AUTO_BACKEND_CACHE.clear()
+                assert generate._server_backend_args("auto.exe") == want, listing
         finally:
             subprocess.run = real_run
     finally:
@@ -2768,6 +2919,7 @@ def test_backend_args():
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+        generate._AUTO_BACKEND_CACHE.clear()
         generate._ENGINE_HELP_CACHE.clear()
         generate._ENGINE_HELP_CACHE.update(old_cache)
 
@@ -4249,6 +4401,10 @@ if __name__ == "__main__":
         test_img2img_face_sdxl_turbo()
         test_img2vid_wan22_tiny()
         test_img2vid_extend_tiny_real()
+    # เทสจำลองข้างล่างนับคำสั่งแรกเป็นคำสั่งเจน — บังคับการ์ดเดียว ไม่ให้มีรอบตรวจการ์ดแทรก
+    # (ผลเท่ากันทุกเครื่อง; การแยก 2 ใบเทสใน test_backend_args)
+    import os
+    os.environ["GENJAB_BACKEND"] = ""
     test_lora_prompt_and_resolve()
     test_anima_converted_paths()
     test_model_files_llada_turbo()
@@ -4322,6 +4478,8 @@ if __name__ == "__main__":
     test_img2img_face_invalid_without_sdcli()
     test_img2img_face_sends_argv()
     test_img2img_mask_argv()
+    test_edit_image()
+    test_edit_cli()
     test_upscale_argv_and_failures()
     test_list_upscalers_amuse_dir()
     test_hires_args()
