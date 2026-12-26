@@ -1,5 +1,5 @@
 stable-diffusion.cpp version unknown, commit 0a45f1e
-Usage: C:\Users\yaw25\GenJab\sdcli-1307\bin\sd-cli.exe [options]
+Usage: I:\GenJab\sdcli-1307\bin\sd-cli.exe [options]
 
 CLI Options:
   -o, --output <string>          path to write result image to. you can use printf-style %d format specifiers for image
