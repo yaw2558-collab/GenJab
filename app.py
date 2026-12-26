@@ -24,6 +24,7 @@ from appcore import (flatten_alpha, ACCENT, ACCENT_HOVER, BODY_FONT, DEFAULT_PRO
 from generate import (DEFAULT_ENGINE, EDIT_MAX_REFS, EDIT_MODELS, edit_image, HIRES_SCALE, I2V_MODELS, supports_hires, IP_ADAPTER_MODELS, NO_STYLE, RATIOS, face_engine, supports_ip_adapter,
                       CONTROL_TYPES, CONTROLNET_HINT, list_controlnets, supports_controlnet,
                       RESTYLE_FPS_CHOICES, STYLE_PRESETS, VIDEO_MODELS, GenerationCancelled,
+                      GPU_MODES, apply_gpu_mode, current_gpu_mode, gpu_id, gpu_label,
                       apply_style, available_engines, comfy_i2v, comfy_img2img, comfy_txt2img, fit_video_size, img2img, img2vid, img2vid_extend,
                       restyle_video, slideshow, slideshow_out_name,
                       UPSCALE_HINT, list_loras, list_upscalers, lora_compatible, resolve_size, txt2img,
@@ -290,6 +291,11 @@ class App(ctk.CTk):
                                         font=BODY_FONT, width=268)
         self.engine.set(engine_label(DEFAULT_ENGINE))
         self.engine.pack(padx=16, pady=(0, 8))
+        ctk.CTkLabel(setup, text="การ์ดจอ", font=HEAD_FONT).pack(anchor="w", padx=16)
+        self._gpu_mode = ""  # ว่าง = ยังไม่เคยเลือกเอง ใช้ตาม run.bat/env
+        self.gpu = ctk.CTkOptionMenu(setup, values=[gpu_label(m) for m in GPU_MODES],
+                                     command=self.on_gpu_change, font=BODY_FONT, width=268)
+        self.gpu.pack(padx=16, pady=(0, 8))
         self.keep_model = ctk.CTkCheckBox(
             setup, text="โหลดโมเดลค้างไว้ (รูปถัดไปเร็วขึ้น · ไม่มีภาพระหว่างเจน)", font=BODY_FONT)
         self.keep_model.select()
@@ -505,6 +511,7 @@ class App(ctk.CTk):
             "translate_local": bool(self.translate_local.get()),
             "npu_translate": bool(self.npu_translate.get()),
             "hires": bool(self.hires.get()),
+            "gpu": self._gpu_mode,
         }
 
     def save_current_settings(self):
@@ -548,6 +555,7 @@ class App(ctk.CTk):
         eng = engine_label(s["engine"])
         self.engine.set(eng if eng in self._engine_labels else engine_label(DEFAULT_ENGINE))
         self._restore_engine3d(s)
+        self._restore_gpu(s)
         if s.get("keep_model", True):
             self.keep_model.select()
         else:
@@ -572,6 +580,20 @@ class App(ctk.CTk):
         label = local3d_gen.engine3d_label(s.get("engine3d", "meshy"))
         self.engine3d_menu.set(label if label in self._engine3d_labels
                                else local3d_gen.engine3d_label("meshy"))
+
+    def _restore_gpu(self, s):
+        """ตั้งเมนูการ์ดจอ — เคยเลือกไว้ใช้ค่านั้น (ชนะ run.bat), ไม่เคยเลือกโชว์ตาม env ไม่แตะค่า."""
+        self._gpu_mode = s.get("gpu", "")
+        if self._gpu_mode:
+            apply_gpu_mode(self._gpu_mode)
+        mode = current_gpu_mode()
+        self.gpu.set(gpu_label(mode) if mode else "ตาม GENJAB_BACKEND ที่ตั้งเอง")
+
+    def on_gpu_change(self, choice):
+        """เลือกการ์ดจอในเมนู — มีผลกับรูปถัดไป (sd-server เปิดใหม่เองเพราะ argv เปลี่ยน)."""
+        self._gpu_mode = apply_gpu_mode(gpu_id(choice))
+        self.save_current_settings()
+        self.status.configure(text=f"การ์ดจอ: {choice} — ใช้กับรูปถัดไป")
 
     def on_close(self):
         try:

@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
-from generate import (CUSTOM_SDXL_PREFIX, DEFAULT_ENGINE, ENGINES, NO_STYLE, RATIOS,
+from generate import (GPU_MODES, CUSTOM_SDXL_PREFIX, DEFAULT_ENGINE, ENGINES, NO_STYLE, RATIOS,
                       STYLE_PRESETS, alt_engine_tag, list_sdxl_checkpoints,
                       main_engine_label, model_files, rocm_engine_tag)
 from model_catalog import MODEL_DEFAULTS, MODEL_DEFAULTS_FALLBACK, MODEL_IDS, MODEL_SIZES
@@ -221,7 +221,7 @@ def default_settings():
             "keep_face": False, "face_strength": 0.6, "upscaler": "", "extend_secs": "1",
             "engine": DEFAULT_ENGINE, "engine3d": "meshy",
             "keep_model": True, "translate_local": True, "npu_translate": False,
-            "hires": False}
+            "hires": False, "gpu": ""}  # gpu ว่าง = ยังไม่เคยเลือกในเมนู ใช้ตาม run.bat/env
 
 
 def load_settings():
@@ -299,6 +299,7 @@ def normalize_settings(d):
         s["upscaler"] = str(d["upscaler"])
     s["extend_secs"] = str(d.get("extend_secs", "")) if str(d.get("extend_secs", "")) in EXTEND_DURATIONS else "1"
     s["engine"] = d.get("engine", "") if d.get("engine", "") in ENGINES else DEFAULT_ENGINE
+    s["gpu"] = d.get("gpu", "") if d.get("gpu", "") in GPU_MODES else ""
     e3 = d.get("engine3d", "")
     s["engine3d"] = e3 if e3 in ("local", "meshy") else "meshy"
     s["keep_model"] = d.get("keep_model", True) is not False
@@ -449,7 +450,7 @@ def ctk_image_size(img_w, img_h, box_w, box_h, scaling=1.0):
 META_KEY = "genjab"
 # ค่าที่ไม่ฝังในรูป — ที่เก็บรูป/จำนวนรูป/ตัวขยายรูปเป็นเรื่องของเครื่อง/รอบนั้น ไม่ใช่ของรูป
 META_SKIP = ("out_dir", "count", "upscaler", "extend_secs", "keep_model", "translate_local",
-             "npu_translate")
+             "npu_translate", "gpu")
 
 
 def gen_params(settings, seed, **extra):

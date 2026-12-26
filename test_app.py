@@ -377,7 +377,7 @@ FULL_SETTINGS = {"prompt": "a cat astronaut", "negative": "blurry",
                  "keep_face": True, "face_strength": 0.7, "upscaler": "RealESRGAN_x4plus", "extend_secs": "5",
                  "engine": "alt", "engine3d": "meshy",
                  "keep_model": False, "translate_local": False, "npu_translate": False,
-                 "hires": True}
+                 "hires": True, "gpu": "second"}
 
 
 def test_settings_roundtrip():
@@ -469,7 +469,7 @@ def test_collect_settings_maps_widgets():
         keep_face=Get(1), face_strength=Get(0.7),
         upscaler_menu=Get("RealESRGAN_x4plus"), extend_secs=Get("5"),
         engine=Get(engine_label("amuse")), engine3d_menu=Get("Meshy API (เสีย credits)"),
-        keep_model=Get(1), translate_local=Get(0), npu_translate=Get(1), hires=Get(1))
+        keep_model=Get(1), translate_local=Get(0), npu_translate=Get(1), hires=Get(1), _gpu_mode="dual")
     assert App.collect_settings(self) == {
         "prompt": "a cat", "negative": "blurry", "model": "anima-turbo",
         "size": "1024", "ratio": "9:16", "count": "4", "lora": "some-lora",
@@ -478,7 +478,7 @@ def test_collect_settings_maps_widgets():
         "style": "สงกรานต์", "strength": 0.6,
         "keep_face": True, "face_strength": 0.7, "upscaler": "RealESRGAN_x4plus", "extend_secs": "5",
         "engine": "amuse", "engine3d": "meshy",
-        "keep_model": True, "translate_local": False, "npu_translate": True, "hires": True}
+        "keep_model": True, "translate_local": False, "npu_translate": True, "hires": True, "gpu": "dual"}
 
 
 def test_engine_labels_roundtrip():
@@ -559,11 +559,12 @@ def test_restore_settings_applies():
             keep_face=W(), face_strength=W(0.6), face_strength_val=W(), extend_secs=W(),
             engine=W(), _engine_labels=[engine_label("amuse"), engine_label("alt")],
             engine3d_menu=W(), _engine3d_labels=["3D ในเครื่อง (ฟรี)", "Meshy API (เสีย credits)"],
-            keep_model=W(), translate_local=W(), npu_translate=W(), hires=W(),
+            keep_model=W(), translate_local=W(), npu_translate=W(), hires=W(), gpu=W(),
             _lora_names=["(ไม่ใช้)", "my-lora"])
         ns._apply_mode = types.MethodType(App._apply_mode, ns)
         ns._restore_engine3d = types.MethodType(App._restore_engine3d, ns)
         ns._apply_npu_env = types.MethodType(App._apply_npu_env, ns)
+        ns._restore_gpu = types.MethodType(App._restore_gpu, ns)
         return ns
 
     with tempfile.TemporaryDirectory() as td:
@@ -619,6 +620,42 @@ def test_restore_settings_applies():
             assert ns.face_strength.v == 0.6
         finally:
             os.chdir(cwd)
+
+
+def test_gpu_menu():
+    import types
+    from app import App, gpu_label, normalize_settings
+    from appcore import default_settings, gen_params, params_to_settings
+    old = os.environ.get("GENJAB_BACKEND")
+    dual = "diffusion=vulkan0,te=vulkan1"
+    try:
+        box = {}
+        ns = types.SimpleNamespace(
+            gpu=types.SimpleNamespace(set=lambda v: box.update(menu=v)),
+            status=types.SimpleNamespace(configure=lambda **k: box.update(k)),
+            save_current_settings=lambda: box.update(saved=ns._gpu_mode))
+        # ไม่เคยเลือก: โชว์ตาม run.bat ไม่แตะ env
+        os.environ["GENJAB_BACKEND"] = dual
+        App._restore_gpu(ns, normalize_settings({}))
+        assert box["menu"] == gpu_label("dual") and ns._gpu_mode == ""
+        os.environ["GENJAB_BACKEND"] = "cpu"
+        App._restore_gpu(ns, normalize_settings({"gpu": "nope"}))
+        assert os.environ["GENJAB_BACKEND"] == "cpu" and "GENJAB_BACKEND" in box["menu"]
+        # เคยเลือกไว้: ชนะ run.bat
+        os.environ["GENJAB_BACKEND"] = dual
+        App._restore_gpu(ns, normalize_settings({"gpu": "single"}))
+        assert os.environ["GENJAB_BACKEND"] == "" and box["menu"] == gpu_label("single")
+        # เลือกในเมนู: มีผลทันที + จำไว้
+        App.on_gpu_change(ns, gpu_label("second"))
+        assert os.environ["GENJAB_BACKEND"] == "vulkan1" and box["saved"] == "second"
+        # ค่าการ์ดเป็นของเครื่อง ไม่ฝังลงรูป/ไม่ดึงจากรูป
+        assert "gpu" not in gen_params({"gpu": "dual"}, 1)
+        assert params_to_settings({"gpu": "dual"}, dict(default_settings(), gpu="single"))["gpu"] == "single"
+    finally:
+        if old is None:
+            os.environ.pop("GENJAB_BACKEND", None)
+        else:
+            os.environ["GENJAB_BACKEND"] = old
 
 
 def test_log_startup_error():
@@ -1410,6 +1447,7 @@ if __name__ == "__main__":
     test_engine_labels_roundtrip()
     test_show_result_clears_seed()
     test_restore_settings_applies()
+    test_gpu_menu()
     test_engine_labels_roundtrip()
     test_log_startup_error()
     test_app_video_wired()

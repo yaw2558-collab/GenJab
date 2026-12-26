@@ -767,6 +767,8 @@ def backend_args(cli=None, model=None, cancel_event=None):
         be = os.environ["GENJAB_BACKEND"].strip()
         if be == GPU_DUAL_BACKEND and cli is not None:
             be = _auto_backend(cli)
+        elif be == GPU_SECOND_BACKEND and cli is not None:
+            be = _auto_backend(cli).rpartition("=")[2]  # vulkan1/rocm1, engine เห็นใบเดียว = ใบนั้น
     elif cli is not None and _has("--backend"):
         be = _auto_backend(cli)
     else:
@@ -820,11 +822,13 @@ def _server_backend_args(cli, model=None, cancel_event=None):
 
 
 # โหมดการ์ดจอ — ปุ่มใน GUI / --gpu ใน CLI สั่งผ่าน env GENJAB_BACKEND อีกที
-GPU_MODES = ("auto", "single", "dual")
+GPU_MODES = ("auto", "single", "second", "dual")
 GPU_MODE_LABELS = {"auto": "Auto (ตามเครื่อง)",
-                   "single": "การ์ดใบเดียว",
+                   "single": "ใบที่ 1 อย่างเดียว",
+                   "second": "ใบที่ 2 อย่างเดียว",
                    "dual": "2 ใบ (แยก diffusion/te)"}
 GPU_DUAL_BACKEND = "diffusion=vulkan0,te=vulkan1"
+GPU_SECOND_BACKEND = "vulkan1"
 
 
 def gpu_label(mode):
@@ -843,16 +847,27 @@ def gpu_id(label):
 def apply_gpu_mode(mode):
     """ใช้โหมดการ์ดจอทันที (ผ่าน env ให้ backend_args อ่านตอนเจนครั้งถัดไป).
 
-    auto = ลบ env (detect เอง 2 ใบแยกให้), single = บังคับใบเดียว, dual = บังคับแยก 2 ใบ."""
+    auto = ลบ env (detect เอง 2 ใบแยกให้), single = ใบแรกใบเดียว, second = ใบที่สองใบเดียว,
+    dual = บังคับแยก 2 ใบ."""
     if mode not in GPU_MODES:
         raise ValueError(f"โหมดการ์ดจอไม่รู้จัก: {mode} (มี: {', '.join(GPU_MODES)})")
     if mode == "auto":
         os.environ.pop("GENJAB_BACKEND", None)
     elif mode == "single":
         os.environ["GENJAB_BACKEND"] = ""
+    elif mode == "second":
+        os.environ["GENJAB_BACKEND"] = GPU_SECOND_BACKEND
     else:
         os.environ["GENJAB_BACKEND"] = GPU_DUAL_BACKEND
     return mode
+
+
+def current_gpu_mode():
+    """โหมดการ์ดที่ env ตั้งอยู่ตอนนี้ (เช่นจาก run.bat) — ค่าที่ตั้งเองนอกเมนูคืนสตริงว่าง."""
+    if "GENJAB_BACKEND" not in os.environ:
+        return "auto"
+    return {"": "single", GPU_SECOND_BACKEND: "second", GPU_DUAL_BACKEND: "dual"}.get(
+        os.environ["GENJAB_BACKEND"].strip(), "")
 
 
 def list_sdxl_checkpoints():

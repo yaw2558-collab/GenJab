@@ -2911,6 +2911,12 @@ def test_backend_args():
                     returncode=0, stdout=_o, stderr="")
                 generate._AUTO_BACKEND_CACHE.clear()
                 assert generate._server_backend_args("auto.exe") == want, listing
+                # เลือกใบที่ 2: ชื่อการ์ดตาม engine, มีใบเดียวใช้ใบนั้น
+                os.environ["GENJAB_BACKEND"] = generate.GPU_SECOND_BACKEND
+                second = ["--backend", want[1].replace("0", "1")] if want else []
+                assert generate.backend_args("auto.exe") == second, listing
+                assert generate._server_backend_args("auto.exe") == second, listing
+                os.environ["GENJAB_BACKEND"] = ""
         finally:
             subprocess.run = real_run
     finally:
@@ -3017,7 +3023,8 @@ def test_gpu_mode_helpers():
     import generate
     assert generate.gpu_label("dual") == "2 ใบ (แยก diffusion/te)"
     assert generate.gpu_label("nope") == generate.gpu_label("auto")
-    assert generate.gpu_id("การ์ดใบเดียว") == "single"
+    for m in generate.GPU_MODES:
+        assert generate.gpu_id(generate.gpu_label(m)) == m
     assert generate.gpu_id("nope") == "auto"
     old = os.environ.get("GENJAB_BACKEND")
     try:
@@ -3025,6 +3032,9 @@ def test_gpu_mode_helpers():
         assert os.environ["GENJAB_BACKEND"] == "diffusion=vulkan0,te=vulkan1"
         assert generate.apply_gpu_mode("single") == "single"
         assert os.environ["GENJAB_BACKEND"] == ""
+        for m in generate.GPU_MODES:
+            generate.apply_gpu_mode(m)
+            assert generate.current_gpu_mode() == m
         assert generate.apply_gpu_mode("auto") == "auto"
         assert "GENJAB_BACKEND" not in os.environ
         try:
