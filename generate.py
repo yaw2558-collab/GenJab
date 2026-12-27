@@ -2,6 +2,7 @@
    ตัวเดียวกับที่ Amuse ใช้) — รูปนิ่ง (SD-Turbo/Anima/Qwen/Iris/MOSS) และวิดีโอ (-M vid_gen)."""
 import argparse
 import comfy_client
+import ctypes
 import glob
 import json
 import math
@@ -723,11 +724,115 @@ def _extra_args(files):
 # GENJAB_OFFLOAD_CPU="1" — ส่งเฉพาะแฟล็กที่ engine รู้จัก (เช็คจาก --help)
 _AUTO_BACKEND_CACHE = {}
 
+# ถาม PCI address จาก HIP ใน process แยก — โหลด DLL ของ engine ในแอปเองจะล็อกไฟล์ + ค้าง VRAM
+_HIP_PCI_PS = r"""
+$env:PATH = (Get-Location).Path + ';' + $env:PATH
+Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices; using System.Text;
+public static class Hip {
+  [DllImport("%s")] public static extern int hipGetDeviceCount(out int n);
+  [DllImport("%s")] public static extern int hipDeviceGetPCIBusId(StringBuilder s, int len, int dev);
+}
+'@
+$n = 0
+if ([Hip]::hipGetDeviceCount([ref]$n) -ne 0) { exit 1 }
+for ($i = 0; $i -lt $n; $i++) {
+  $s = New-Object System.Text.StringBuilder 64
+  if ([Hip]::hipDeviceGetPCIBusId($s, 64, $i) -ne 0) { exit 1 }
+  "HIP$i $s"
+}
+"""
+
+
+def _hip_dll(cli):
+    """DLL ของ HIP ที่มากับ engine (มีเฉพาะบิลด์ ROCm) — ไม่มีคืนสตริงว่าง."""
+    dlls = glob.glob(os.path.join(glob.escape(os.path.dirname(os.path.abspath(cli))), "amdhip64*.dll"))
+    return max(dlls, default="")
+
+
+def _hip_pci_order(cli):
+    """[(domain, bus, device)] ของการ์ดเรียงตามเลข rocmN ของ engine — ถามไม่ได้คืน []."""
+    dll = _hip_dll(cli)
+    if os.name != "nt" or not dll:
+        return []
+    bindir, name = os.path.split(dll)
+    p = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                        _HIP_PCI_PS % (name, name)], capture_output=True, text=True,
+                       errors="replace", timeout=60, cwd=bindir, creationflags=_popen_flags())
+    if p.returncode != 0:
+        return []
+    return [tuple(int(x, 16) for x in m) for m in re.findall(
+        r"^HIP\d+ ([0-9a-f]+):([0-9a-f]+):([0-9a-f]+)", p.stdout or "", re.M | re.I)]
+
+
+class _VkInstanceInfo(ctypes.Structure):
+    _fields_ = [("sType", ctypes.c_uint32), ("pNext", ctypes.c_void_p), ("flags", ctypes.c_uint32),
+                ("app", ctypes.c_void_p), ("nLayers", ctypes.c_uint32), ("layers", ctypes.c_void_p),
+                ("nExts", ctypes.c_uint32), ("exts", ctypes.c_void_p)]
+
+
+class _VkAppInfo(ctypes.Structure):
+    _fields_ = [("sType", ctypes.c_uint32), ("pNext", ctypes.c_void_p), ("name", ctypes.c_char_p),
+                ("version", ctypes.c_uint32), ("engine", ctypes.c_char_p),
+                ("engineVersion", ctypes.c_uint32), ("apiVersion", ctypes.c_uint32)]
+
+
+class _VkPciInfo(ctypes.Structure):  # VkPhysicalDevicePCIBusInfoPropertiesEXT
+    _fields_ = [("sType", ctypes.c_uint32), ("pNext", ctypes.c_void_p), ("domain", ctypes.c_uint32),
+                ("bus", ctypes.c_uint32), ("device", ctypes.c_uint32), ("function", ctypes.c_uint32)]
+
+
+class _VkProps2(ctypes.Structure):  # properties จริง 824 ไบต์ — ไม่ได้อ่าน เผื่อที่ไว้ให้ driver เขียน
+    _fields_ = [("sType", ctypes.c_uint32), ("pNext", ctypes.c_void_p), ("props", ctypes.c_uint64 * 256)]
+
+
+def _vulkan_pci_order():
+    """[(domain, bus, device)] ของการ์ดเรียงตามที่ Vulkan แจก (ลำดับเดียวกับ vulkanN) — ถามไม่ได้คืน []."""
+    if os.name != "nt":
+        return []
+    vk = ctypes.WinDLL("vulkan-1.dll")
+    app = _VkAppInfo(sType=0, apiVersion=(1 << 22) | (1 << 12))  # Vulkan 1.1
+    info = _VkInstanceInfo(sType=1, app=ctypes.addressof(app))
+    inst = ctypes.c_void_p()
+    if vk.vkCreateInstance(ctypes.byref(info), None, ctypes.byref(inst)) != 0:
+        return []
+    try:
+        n = ctypes.c_uint32()
+        if vk.vkEnumeratePhysicalDevices(inst, ctypes.byref(n), None) != 0 or not n.value:
+            return []
+        devs = (ctypes.c_void_p * n.value)()
+        if vk.vkEnumeratePhysicalDevices(inst, ctypes.byref(n), devs) != 0:
+            return []
+        out = []
+        for d in devs[:n.value]:
+            pci = _VkPciInfo(sType=1000212000)
+            props = _VkProps2(sType=1000059001, pNext=ctypes.addressof(pci))
+            vk.vkGetPhysicalDeviceProperties2(ctypes.c_void_p(d), ctypes.byref(props))
+            out.append((pci.domain, pci.bus, pci.device))
+        return out
+    finally:
+        vk.vkDestroyInstance(inst, None)
+
+
+def _rocm_card_order(cli):
+    """เลข rocmN ของการ์ดใบที่ 1 กับ 2 ตามที่ Vulkan นับ — HIP เรียงการ์ดคนละแบบกับ Vulkan ได้.
+
+    จับคู่ด้วย PCI address; จับคู่ไม่ครบ 2 ใบ (ไม่มี Vulkan, การ์ดคนละชุด) ใช้เลขของ ROCm ตรง ๆ."""
+    try:
+        hip = _hip_pci_order(cli)
+        if len(set(hip)) >= 2:
+            order = [hip.index(c) for c in dict.fromkeys(_vulkan_pci_order()) if c in hip]
+            if len(order) >= 2:
+                return order[0], order[1]
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        pass
+    return 0, 1
+
 
 def _auto_backend(cli):
     """ค่า --backend อัตโนมัติ: เจอการ์ด Vulkan/ROCm 2 ใบขึ้นไป แยก diffusion ใบแรก + te ใบสอง.
 
-    ชื่อการ์ดตาม engine (บิลด์ ROCm ไม่รู้จัก vulkan0).
+    ชื่อการ์ดตาม engine (บิลด์ ROCm ไม่รู้จัก vulkan0); "ใบแรก" คือใบเดียวกันทั้ง Vulkan และ ROCm.
     เจอใบเดียวหรือไม่แน่ใจคืน "" (ใช้ค่าเริ่ม engine = การ์ดเดียว) — จำผลราย engine."""
     if cli in _AUTO_BACKEND_CACHE:
         return _AUTO_BACKEND_CACHE[cli]
@@ -739,7 +844,10 @@ def _auto_backend(cli):
         names = (p.stdout or "") + "\n" + (p.stderr or "")
         for fam in ("Vulkan", "ROCm"):
             if re.search(rf"^{fam}1\t", names, re.M):
-                value = f"diffusion={fam.lower()}0,te={fam.lower()}1"
+                first, second = _rocm_card_order(cli) if fam == "ROCm" else (0, 1)
+                value = f"diffusion={fam.lower()}{first},te={fam.lower()}{second}"
+                if first:  # ส่วนที่ไม่ระบุ (VAE ฯลฯ) engine ลงการ์ดเลข 0 — ดึงมาใบแรกด้วย
+                    value = f"all={fam.lower()}{first},{value}"
                 break
     except (OSError, ValueError, subprocess.SubprocessError):
         value = ""
@@ -751,7 +859,7 @@ def backend_args(cli=None, model=None, cancel_event=None):
     """argv backend/dispatch ของ sd-cli — env GENJAB_BACKEND ก่อน, ไม่ตั้งใช้ค่าอัตโนมัติ.
 
     ไม่ตั้ง env = auto (2 ใบแยก diffusion/te, ใบเดียวใช้ค่าเริ่ม engine);
-    ตั้ง env ว่าง = บังคับการ์ดเดียว. cli = path engine (ตรวจ --help ก่อนส่งแฟล็กใหม่).
+    ตั้ง env ว่าง = บังคับการ์ดเดียว (ใบแรก — ระบุชื่อเฉพาะตอนใบแรกไม่ใช่เลข 0 ของ engine). cli = path engine (ตรวจ --help ก่อนส่งแฟล็กใหม่).
     ค่า 2 ใบมาตรฐาน (GPU_DUAL_BACKEND จาก run.bat) แปลงเป็นการ์ดที่ engine เห็นจริง —
     sd-cli หยุดทันทีถ้าชื่อการ์ดไม่มี (เครื่องการ์ดเดียว / บิลด์ ROCm).
     model ที่ล็อก --backend ไว้ใน MODEL_EXTRA_ARGS ไม่ส่งซ้ำ.
@@ -769,6 +877,9 @@ def backend_args(cli=None, model=None, cancel_event=None):
             be = _auto_backend(cli)
         elif be == GPU_SECOND_BACKEND and cli is not None:
             be = _auto_backend(cli).rpartition("=")[2]  # vulkan1/rocm1, engine เห็นใบเดียว = ใบนั้น
+        elif not be and cli is not None and _hip_dll(cli) and _has("--backend"):
+            first = _auto_backend(cli).split(",")[0].rpartition("=")[2]
+            be = first if first and not first.endswith("0") else ""
     elif cli is not None and _has("--backend"):
         be = _auto_backend(cli)
     else:

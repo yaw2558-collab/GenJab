@@ -2917,6 +2917,53 @@ def test_backend_args():
                 assert generate.backend_args("auto.exe") == second, listing
                 assert generate._server_backend_args("auto.exe") == second, listing
                 os.environ["GENJAB_BACKEND"] = ""
+            # HIP เรียงการ์ดสลับกับ Vulkan → เลขใบในเมนูต้องเป็นการ์ดเดียวกันทั้งสอง engine
+            a, b, igpu = (0, 6, 0), (0, 12, 0), (0, 16, 0)
+            old_pci = generate._hip_pci_order, generate._vulkan_pci_order, generate._hip_dll
+            try:
+                for hip, vk, (r1, r2) in (([a, b], [b, a], (1, 0)),
+                                          ([a, b], [a, b], (0, 1)),
+                                          ([a, b], [igpu, b, a], (1, 0)),  # Vulkan เห็น iGPU ด้วย
+                                          ([a, b], [b], (0, 1)),  # จับคู่ไม่ครบ = เลขของ ROCm
+                                          ([a, b], [], (0, 1)),
+                                          ([], [b, a], (0, 1))):
+                    generate._hip_pci_order = lambda cli, _h=hip: _h
+                    generate._vulkan_pci_order = lambda _v=vk: _v
+                    for fam in ("ROCm", "Vulkan"):
+                        f = fam.lower()
+                        n1, n2 = (r1, r2) if fam == "ROCm" else (0, 1)
+                        subprocess.run = lambda *a, _f=fam, **k: types.SimpleNamespace(
+                            returncode=0, stdout=f"{_f}0\tA\n{_f}1\tB\n", stderr="")
+                        generate._hip_dll = lambda cli, _f=fam: "amdhip64_7.dll" if _f == "ROCm" else ""
+                        generate._AUTO_BACKEND_CACHE.clear()
+                        dual = ["--backend", (f"all={f}{n1}," if n1 else "") + f"diffusion={f}{n1},te={f}{n2}"]
+                        for mode, cli_want, srv_want in (
+                                ("auto", dual, dual), ("dual", dual, dual),
+                                ("single", ["--backend", f"{f}{n1}"] if n1 else [], ["--backend", f"{f}{n1}"]),
+                                ("second", ["--backend", f"{f}{n2}"], ["--backend", f"{f}{n2}"])):
+                            generate.apply_gpu_mode(mode)
+                            assert generate.backend_args("auto.exe") == cli_want, (hip, vk, fam, mode)
+                            assert generate._server_backend_args("auto.exe") == srv_want, (hip, vk, fam, mode)
+
+                # ถาม PCI ไม่สำเร็จต้องไม่พัง
+                def _boom(*a):
+                    raise OSError("no vulkan-1.dll")
+                generate._hip_pci_order = lambda cli: [a, b]
+                generate._vulkan_pci_order = _boom
+                assert generate._rocm_card_order("auto.exe") == (0, 1)
+            finally:
+                generate._hip_pci_order, generate._vulkan_pci_order, generate._hip_dll = old_pci
+            # อ่านผลที่ PowerShell พิมพ์: เลขฐาน 16, exit ไม่ใช่ 0 = ไม่เชื่อ, ไม่มี DLL = ไม่เรียกเลย
+            if os.name == "nt":
+                with tempfile.TemporaryDirectory() as td:
+                    exe = os.path.join(td, "sd-cli.exe")
+                    subprocess.run = _boom
+                    assert generate._hip_pci_order(exe) == []
+                    open(os.path.join(td, "amdhip64_7.dll"), "wb").close()
+                    for rc, want in ((0, [(0, 6, 0), (0, 12, 0)]), (1, [])):
+                        subprocess.run = lambda *a, _rc=rc, **k: types.SimpleNamespace(
+                            returncode=_rc, stdout="HIP0 0000:06:00.0\nHIP1 0000:0c:00.0\n", stderr="")
+                        assert generate._hip_pci_order(exe) == want
         finally:
             subprocess.run = real_run
     finally:
