@@ -1131,6 +1131,32 @@ def model_files(name):
             raise FileNotFoundError(
                 f"missing FLUX.2 dev files: {missing} (put them in models/)")
         return f
+    if name == "flux3-klein":
+        # FLUX.3 Image Klein (distilled, 16 steps cfg 1) + Qwen3-VL-4B + Flux2 VAE
+        override = os.environ.get("TEXT2IMAGE_FLUX3_KLEIN", "")
+        diff = override if override and os.path.isfile(override) else ""
+        if not diff:
+            # [!b] กันรุ่น -base (ต้องใช้ CFG 3.5 ค่าเริ่มคนละชุด)
+            pats = ("flux3-image-klein-[!b]*.gguf", "flux-3-image-klein-[!b]*.gguf",
+                    "flux3-image-klein.safetensors", "flux-3-image-klein.safetensors")
+            diff = find_model_file(amuse_subdirs("diffusion") + [LOCAL_MODELS], pats)
+        llm = first_existing(
+            [amuse_path("text_encoder", "Qwen3VL-4B-Instruct-Q8_0.gguf"),
+             os.path.join(LOCAL_MODELS, "Qwen3VL-4B-Instruct-Q8_0.gguf"),
+             os.path.join(LOCAL_MODELS, "Qwen_Qwen3-VL-4B-Instruct-Q8_0.gguf")])
+        vae = first_existing(
+            [amuse_path("vae", "Flux2", "diffusion_pytorch_model.safetensors"),
+             os.path.join(LOCAL_MODELS, "flux2-vae.safetensors")])
+        f = {"diffusion": diff or os.path.join(LOCAL_MODELS, "flux3-image-klein-Q8_0.gguf"),
+             "llm": llm or os.path.join(LOCAL_MODELS, "Qwen3VL-4B-Instruct-Q8_0.gguf"),
+             "vae": vae or os.path.join(LOCAL_MODELS, "flux2-vae.safetensors")}
+        missing = [k for k, p in f.items() if not os.path.isfile(p)]
+        if missing:
+            raise FileNotFoundError(
+                f"missing FLUX.3 Klein files: {missing} (put flux3-image-klein-Q8_0.gguf + "
+                "Qwen3VL-4B-Instruct-Q8_0.gguf + flux2-vae.safetensors in models/ "
+                "— https://huggingface.co/leejet/flux-3-image-klein-GGUF)")
+        return f
     if name == "fibo2-turbo":
         # Fibo 2.0 Turbo (GGUF Q8, Amuse) + Qwen3VL-4B + mmproj + Flux2 VAE
         f = {"diffusion": amuse_path("diffusion", "fibo2_edit_turbo-Q8_0.gguf"),

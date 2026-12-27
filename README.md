@@ -223,6 +223,10 @@ python app.py
 - โมเดล **Fibo 2.0 Turbo** (1024px เร็ว 4 steps): ใช้ไฟล์ของ Amuse
   (`Models\Diffusion\fibo2_edit_turbo-Q8_0.gguf` + `TextEncoder\Qwen3VL-4B-Instruct-Q8_0.gguf`
   + `mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf` + `AutoEncoder\Flux2\...`) — ต้องเคยโหลดโมเดลนี้ในแอป Amuse มาก่อน
+- โมเดล **FLUX.3 Klein** (1024px 16 steps CFG 1, ใช้ในโหมด "แก้รูป" ได้ด้วย): โหลด
+  `flux3-image-klein-Q8_0.gguf` (6.2GB จาก `leejet/flux-3-image-klein-GGUF`) ไว้ใน `models/`
+  + `Qwen3VL-4B-Instruct-Q8_0.gguf` กับ Flux2 VAE ของ Amuse (ไม่มี Amuse วางใน `models/` ได้ — VAE ชื่อ `flux2-vae.safetensors`)
+  — engine ต้องมี `flux3_flow` ใน `--help`; สัญญาอนุญาตของโมเดลคือ flux-kommunity-license (อ่านก่อนใช้เชิงพาณิชย์)
 - โมเดล **MiniMax-H3 Image** (รูปนิ่ง 1024px เร็ว 6 steps): ใช้ไฟล์ของ Amuse
   (`Models\Diffusion\minimax_h3_image_pruned_int8_convrot.safetensors` ~21GB +
   `TextEncoder\qwen3vl_32b_minimax_h3-Q4_K_M.gguf` (ไฟล์เดียวกับสายวิดีโอ) +

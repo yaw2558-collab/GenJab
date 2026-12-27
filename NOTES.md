@@ -897,3 +897,10 @@
   - แก้: `_rocm_card_order()` จับคู่ PCI address ของ HIP กับ Vulkan ครั้งแรกที่ใช้ engine ให้ใบที่ 1/2 เป็นการ์ดเดียวกันทั้งสอง engine; จับคู่ไม่ได้ใช้เลขของ ROCm ตามเดิม
   - ตอนเลขสลับ โหมด 2 ใบส่ง `all=rocm1,...` ด้วย ไม่งั้น VAE ไปลง rocm0 (ใบที่ 2)
 - ยังไม่ได้ลอง: โหมดแก้รูป/วิดีโอ, โมเดลที่ TE ใหญ่จน VRAM ใบเดียวไม่พอ
+
+## FLUX.3 Klein เข้าเมนู (27 ธ.ค. 2026, เครื่องบ้าน 9060 XT x2, sd-cli 1346)
+- `flux3-klein`: ไฟล์ Q8 ของ leejet + Qwen3VL-4B + Flux2 VAE, 16 steps CFG 1 ตาม docs/models/flux3.md ของ sd.cpp; ไม่หยิบไฟล์รุ่น `-base` (CFG คนละค่า); ตั้ง path เองผ่าน `TEXT2IMAGE_FLUX3_KLEIN`
+- เจนจริง 1024px 16 steps seed 42: sd-cli Vulkan 158 วิ (รอบแรก อ่านไฟล์จากดิสก์ 116 วิ, ตัววาด 36 วิ), ROCm 28 วิ (ไฟล์อยู่ใน cache แล้ว, ตัววาด 21 วิ), sd-server Vulkan 47 วิ รูปตรงกับ sd-cli ทุกพิกเซล; ตัวหนังสือบนป้ายถูก
+- แก้รูป (`-r`, ใส่ผ้าพันคอแดง) ได้ทั้งสอง engine ส่วนอื่นของรูปคงเดิม: Vulkan 89 วิ, ROCm 49 วิ
+- sd-server ROCm ล้ม 4 ครั้ง (Klein 2, Anima 2 — "ROCm error: unspecified launch failure") ช่วง 21:01–21:05 ตรงกับ LiveKernelEvent 141 (ไดรเวอร์ AMD ค้าง/รีเซ็ต) ใน Event Log; txt2img ถอยไป sd-cli ได้รูปปกติ หลังจากนั้นลองซ้ำ 8 รอบผ่านหมด — ยังไม่รู้ว่าอะไรทำให้ไดรเวอร์ค้าง
+- ยังไม่ได้ลอง: กดเจนในแอปจริง, มาสก์/รูปอ้างอิงหลายใบ, LoRA, เครื่อง 8060S

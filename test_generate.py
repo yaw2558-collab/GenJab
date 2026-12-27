@@ -4172,6 +4172,59 @@ def test_model_files_ideogram46():
                 os.environ["TEXT2IMAGE_IDEOGRAM46"] = old_env
 
 
+def test_model_files_flux3_klein():
+    import os
+    import tempfile
+    import generate
+    from generate import model_files
+    with tempfile.TemporaryDirectory() as td:
+        am, lm = os.path.join(td, "amuse"), os.path.join(td, "models")
+        te, vae = os.path.join(am, "text_encoders"), os.path.join(am, "vae", "Flux2")
+        for d in (te, vae, lm):
+            os.makedirs(d)
+
+        def touch(*parts):
+            p = os.path.join(*parts)
+            open(p, "w").close()
+            return p
+
+        old = generate.AMUSE_MODELS, generate.LOCAL_MODELS
+        old_env = os.environ.pop("TEXT2IMAGE_FLUX3_KLEIN", None)
+        generate.AMUSE_MODELS, generate.LOCAL_MODELS = am, lm
+        try:
+            t = touch(te, "Qwen3VL-4B-Instruct-Q8_0.gguf")
+            v = touch(vae, "diffusion_pytorch_model.safetensors")
+            # รุ่น base กับ FLUX.2 klein ต้องไม่ถูกหยิบมาแทน
+            touch(lm, "flux-2-klein-4b-Q8_0.gguf")
+            touch(lm, "flux3-image-klein-base-Q8_0.gguf")
+            touch(lm, "flux-3-image-klein-base-Q8_0.gguf")
+            try:
+                model_files("flux3-klein")
+            except FileNotFoundError as e:
+                assert "diffusion" in str(e) and "'llm'" not in str(e), e
+            else:
+                raise AssertionError("missing flux3-klein should raise FileNotFoundError")
+            q4 = touch(lm, "flux-3-image-klein-Q4_K_M.gguf")
+            assert model_files("flux3-klein") == {"diffusion": q4, "llm": t, "vae": v}
+            q8 = touch(lm, "flux3-image-klein-Q8_0.gguf")
+            assert model_files("flux3-klein")["diffusion"] == q8
+            os.remove(t)
+            os.remove(v)
+            lt = touch(lm, "Qwen_Qwen3-VL-4B-Instruct-Q8_0.gguf")
+            lv = touch(lm, "flux2-vae.safetensors")
+            assert model_files("flux3-klein") == {"diffusion": q8, "llm": lt, "vae": lv}
+            os.environ["TEXT2IMAGE_FLUX3_KLEIN"] = q4
+            assert model_files("flux3-klein")["diffusion"] == q4
+        finally:
+            generate.AMUSE_MODELS, generate.LOCAL_MODELS = old
+            os.environ.pop("TEXT2IMAGE_FLUX3_KLEIN", None)
+            if old_env is not None:
+                os.environ["TEXT2IMAGE_FLUX3_KLEIN"] = old_env
+    assert generate.MODEL_DEFAULTS["flux3-klein"] == {"steps": 16, "size": "1024", "cfg": 1.0}
+    assert generate.MODEL_NEEDS_HELP["flux3-klein"] == "flux3_flow"
+    assert generate.EDIT_MODELS[0] == "fibo2-turbo"  # ค่าเริ่มของโหมดแก้รูปไม่เปลี่ยน
+
+
 def test_txt2img_ideogram46_argv():
     import os
     import subprocess
@@ -4467,6 +4520,7 @@ if __name__ == "__main__":
     test_model_files_llada_turbo()
     test_find_model_file_prefers_best_quant()
     test_model_files_ideogram46()
+    test_model_files_flux3_klein()
     test_txt2img_ideogram46_argv()
     test_sd_cli_for_ideogram_guard()
     test_lora_invalid()

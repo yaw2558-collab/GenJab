@@ -117,6 +117,14 @@ CATALOG = {
         "defaults": {"steps": 4, "size": "1024", "cfg": 1.0},
         "edit": True,
     },
+    # ค่าตามเอกสาร sd.cpp (รุ่น distilled); ต้องใช้บิลด์ที่รู้จัก flux3_flow
+    "flux3-klein": {
+        "label": "FLUX.3 Klein (1024px 16 steps)",
+        "sizes": ["512", "768", "1024"],
+        "defaults": {"steps": 16, "size": "1024", "cfg": 1.0},
+        "needs": "flux3_flow",
+        "edit": True,
+    },
     "moss-sft": {
         "label": "MOSS Image SFT (1024px ~25 steps)",
         "sizes": ["512", "768", "1024"],
