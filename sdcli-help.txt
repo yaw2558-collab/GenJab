@@ -1,4 +1,4 @@
-stable-diffusion.cpp version unknown, commit 0a45f1e
+stable-diffusion.cpp version unknown, commit 75c49f8
 Usage: sd-cli.exe [options]
 
 CLI Options:
@@ -18,6 +18,8 @@ CLI Options:
                                  %d in output path, 1 otherwise)
   --compression-quality <int>    compression quality of video and JPEG / WebP images (90 by default, 100 for lossless
                                  WebP images)
+  --dry-run                      measure model memory and exit without inference or output files (img_gen, vid_gen,
+                                 upscale, dgl)
   --convert-name                 convert tensor name (for convert mode)
   --color                        colors the logging tags according to level
   --preview-noisy                enables previewing noisy inputs of the models rather than the denoised outputs
@@ -168,7 +170,8 @@ Generation Options:
                                         noise_scale_end; flux supports base_shift, max_shift; ltx2 supports max_shift,
                                         base_shift, stretch, terminal; euler_ge supports gamma; beta scheduler supports
                                         alpha, beta; logit_normal supports mu, std, logsnr_min, logsnr_max,
-                                        resolution_aware; llada_image supports uniform; lms supports lms_max_order,
+                                        resolution_aware; llada_image supports uniform; image-to-image supports
+                                        strength_as_noise_level and force_first_sigma; lms supports lms_max_order,
                                         lms_shift, lms_divisions; noise-injecting samplers support noise_sampler with
                                         value iid (default except for dpm++2m_sde_bt) or brownian_tree;
                                         brownian_tree_rng supports cpu (default), cuda, std_default or sampler_rng
