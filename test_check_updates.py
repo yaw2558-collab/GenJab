@@ -297,4 +297,51 @@ finally:
     cu.urllib.request.urlopen, cu.time.sleep = _dl_saved
     __import__("shutil").rmtree(_dl_dir, ignore_errors=True)
 
+# git_update กับ repo จริงใน temp: ดึงไม่ได้/สาขาถูกลบต้องแจ้ง ไม่ใช่บอกว่า "ล่าสุดแล้ว"
+import subprocess as _sp
+_gtmp = tempfile.mkdtemp(prefix="genjab-git-test-")
+_remote, _work = os.path.join(_gtmp, "remote.git"), os.path.join(_gtmp, "work")
+
+
+def _git(*a, cwd=None):
+    _sp.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a],
+            cwd=cwd or _work, check=True, capture_output=True)
+
+
+def _git_result():
+    try:
+        return "ok", cu.git_update()
+    except RuntimeError as e:
+        return "error", str(e)
+
+
+_groot = cu.ROOT
+try:
+    _git("init", "--bare", "-b", "main", _remote, cwd=_gtmp)
+    _git("clone", _remote, _work, cwd=_gtmp)
+    _git("checkout", "-b", "main")
+    _git("commit", "--allow-empty", "-m", "a")
+    _git("push", "-u", "origin", "main")
+    _git("checkout", "-b", "old")
+    _git("push", "-u", "origin", "old")
+    cu.ROOT = _work
+    _r = _git_result()
+    check("git up to date", _r[0] == "ok" and "ล่าสุดแล้ว" in _r[1])
+    _git("branch", "-D", "old", cwd=_remote)
+    _r = _git_result()
+    check("deleted branch reported", _r[0] == "error" and "ถูกลบ" in _r[1] and "switch main" in _r[1])
+    _git("fetch", "--prune", "origin")
+    _r = _git_result()
+    check("deleted branch reported after prune", _r[0] == "error" and "ถูกลบ" in _r[1])
+    _git("checkout", "-b", "mine", "--no-track")
+    _r = _git_result()
+    check("local-only branch skipped", _r[0] == "ok" and _r[1].startswith("ข้าม"))
+    _git("checkout", "main")
+    _git("remote", "set-url", "origin", os.path.join(_gtmp, "nope.git"))
+    _r = _git_result()
+    check("fetch failure reported", _r[0] == "error" and "fetch ล้มเหลว" in _r[1])
+finally:
+    cu.ROOT = _groot
+    _shutil.rmtree(_gtmp, ignore_errors=True)
+
 print(f"{N} tests OK")

@@ -120,6 +120,25 @@ def notify(title, body):
 
 
 # ---------- ส่วนที่ 1: โค้ด GenJab (git) ----------
+def _fetch_failed(branch, fetched):
+    """fetch ไม่ผ่าน — สาขาถูกลบ/ดึงไม่ได้ raise (ขึ้นแจ้งเตือน), สาขาที่ไม่เคย push คืนข้อความข้าม."""
+    try:
+        # exit 2 = ติดต่อ GitHub ได้แต่ไม่มีสาขานี้ (ไม่ต้องแกะข้อความ error ที่แปลตามภาษาเครื่อง)
+        gone = run(["git", "ls-remote", "--exit-code", "--heads", "origin",
+                    f"refs/heads/{branch}"], timeout=60).returncode == 2
+    except subprocess.SubprocessError:
+        gone = False
+    if not gone:
+        raise RuntimeError(f"git fetch ล้มเหลว: {(fetched.stderr or fetched.stdout).strip()[:300]}")
+    tracked = (run(["git", "config", f"branch.{branch}.merge"], timeout=30).returncode == 0
+               or run(["git", "rev-parse", "--verify", "-q", f"refs/remotes/origin/{branch}"],
+                      timeout=30).returncode == 0)
+    if not tracked:
+        return f"ข้าม git: สาขา {branch} มีแค่ในเครื่อง ยังไม่เคย push"
+    raise RuntimeError(f"สาขา {branch} ถูกลบจาก GitHub แล้ว เครื่องนี้จะไม่ได้โค้ดใหม่ — "
+                       "ย้ายสาขาด้วย git switch main แล้ว git pull")
+
+
 def git_update(check_only=False):
     """fetch + pull --ff-only — คืนข้อความสรุปยกเว้นพัง (raise)."""
     if not shutil.which("git"):
@@ -129,11 +148,13 @@ def git_update(check_only=False):
     if not branch:
         return "ข้าม git: ไม่ได้อยู่บนสาขาไหน (detached HEAD?)"
     try:
-        run(["git", "fetch", "origin", branch], timeout=180)
+        fetched = run(["git", "fetch", "origin", branch], timeout=180)
     except subprocess.TimeoutExpired:
         raise RuntimeError("git fetch หมดเวลา (เน็ตล่ม?)")
     except subprocess.SubprocessError as e:
         raise RuntimeError(f"git fetch ล้มเหลว: {e}")
+    if fetched.returncode != 0:  # ไม่เช็กตรงนี้จะเทียบกับ origin/ ที่จำไว้เก่า แล้วบอกว่า "ล่าสุดแล้ว"
+        return _fetch_failed(branch, fetched)
     behind = run(["git", "rev-list", "--count", f"HEAD..origin/{branch}"],
                  timeout=30)
     ahead = run(["git", "rev-list", "--count", f"origin/{branch}..HEAD"],
