@@ -3416,6 +3416,35 @@ def test_extract_frame_sends_argv():
     assert "-sseof" not in calls[1], calls[1]
 
 
+def test_extract_frame_last_real():
+    """ดึงเฟรมสุดท้ายจริงด้วย ffmpeg ทุก fps — fps ต่ำ (1 เฟรมยาวกว่า 0.05 วิ) เคยไม่ได้รูป."""
+    import os
+    import subprocess
+    import tempfile
+    import generate
+    from PIL import Image
+    try:
+        ff = generate.resolve_ffmpeg()
+    except FileNotFoundError as e:
+        _skip("SKIP extract_frame_last_real (ไม่มี ffmpeg):", e)
+        return
+    with tempfile.TemporaryDirectory() as td:
+        for fps, count in ((1, 5), (8, 9), (16, 9), (24, 9), (24, 97)):
+            # ทุกเฟรมดำ ยกเว้นเฟรมสุดท้ายขาว — ได้เฟรมอื่นมาจะเห็นทันที
+            for i in range(count):
+                Image.new("RGB", (64, 64), "white" if i == count - 1 else "black").save(
+                    os.path.join(td, f"s{i:03d}.png"))
+            vid = os.path.join(td, f"v{fps}_{count}.webm")
+            subprocess.run([ff, "-y", "-v", "error", "-framerate", str(fps),
+                            "-i", os.path.join(td, "s%03d.png"), "-frames:v", str(count),
+                            "-c:v", "libvpx", "-b:v", "1M", vid], check=True, capture_output=True)
+            for which, white in (("last", True), ("first", False)):
+                out = generate.extract_frame(vid, os.path.join(td, f"{which}{fps}_{count}.png"), which)
+                with Image.open(out) as im:
+                    level = im.convert("L").getpixel((32, 32))
+                assert (level > 128) == white, (fps, count, which, level)
+
+
 def test_concat_videos_invalid():
     import os
     import tempfile
@@ -4696,6 +4725,7 @@ if __name__ == "__main__":
     test_resolve_ffmpeg_env_and_missing()
     test_extract_frame_invalid()
     test_extract_frame_sends_argv()
+    test_extract_frame_last_real()
     test_concat_videos_invalid()
     test_concat_videos_sends_argv()
     test_slideshow_invalid()

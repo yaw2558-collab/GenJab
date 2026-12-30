@@ -2394,8 +2394,10 @@ def extract_frame(video_path, out_png, which="last"):
     if od:
         os.makedirs(od, exist_ok=True)
     if which == "last":
-        cmd = [ff, "-y", "-v", "error", "-sseof", "-0.05", "-i", video_path,
-               "-frames:v", "1", out]
+        # อ่านช่วงท้ายแล้วเขียนทับไฟล์เดิมทุกเฟรม (-update 1) เหลือเฟรมสุดท้ายจริง —
+        # ช่วงต้องยาวกว่า 1 เฟรม ไม่งั้น fps ต่ำไม่ได้รูปเลย
+        cmd = [ff, "-y", "-v", "error", "-sseof", "-3", "-i", video_path,
+               "-update", "1", out]
     else:
         cmd = [ff, "-y", "-v", "error", "-i", video_path, "-frames:v", "1", out]
     p = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
