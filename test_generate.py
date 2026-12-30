@@ -402,13 +402,17 @@ def test_sd_cli_for_rocm():
 
 
 def test_hip_sdk_dll_path_and_versioned_discovery():
-    """โฟลเดอร์ sdcli-<รุ่น>/sdcli-rocm-<รุ่น> ต้องเจออัตโนมัติ (rocm ดูจากชื่อ/rocblas);
+    """_sdcli_candidates แยกสาย Vulkan/ROCm (ดูจากชื่อ/rocblas) เรียงรุ่นใหม่ไปเก่า;
+    ตัวเลือก engine ไม่หยิบโฟลเดอร์มีเลขรุ่นเอง (alt ต้องคง 1106 ที่มี --ip-adapter);
     ensure_rocm_dll_path ต้องเรียกซ้ำได้และไม่แตะ PATH ซ้ำซ้อน."""
     import os
     import tempfile
     import generate
     with tempfile.TemporaryDirectory() as td:
         old_app_dir = generate.app_dir
+        old_env = {k: os.environ.pop(k, None)
+                   for k in ("TEXT2IMAGE_SDCLI_ALT", "TEXT2IMAGE_SDCLI_ROCM")}
+        old_path = os.environ.get("PATH", "")
         generate.app_dir = lambda: td
         try:
             assert generate._sdcli_candidates(False) == []
@@ -420,9 +424,16 @@ def test_hip_sdk_dll_path_and_versioned_discovery():
             os.makedirs(os.path.dirname(rocm))
             open(rocm, "w").close()
             open(os.path.join(td, "sdcli-rocm-1158", "bin", "rocblas.dll"), "w").close()
-            assert generate.resolve_sd_cli_alt() == vulkan  # ใหม่สุดสาย Vulkan
-            assert generate.resolve_sd_cli_rocm() == rocm  # ใหม่สุดสาย ROCm
-            assert generate.path_tag(rocm) == "rocm-1158"
+            older = os.path.join(td, "sdcli-1106", "bin", "sd-cli.exe")
+            os.makedirs(os.path.dirname(older))
+            open(older, "w").close()
+            assert generate._sdcli_candidates(False) == [("sdcli-1158", vulkan), ("sdcli-1106", older)]
+            assert generate._sdcli_candidates(True) == [("sdcli-rocm-1158", rocm)]
+            assert generate.resolve_sd_cli_alt() == older  # ไม่ใช่ 1158
+            assert generate.resolve_sd_cli_rocm() == ""  # รุ่นมีเลขเลือกผ่าน env เท่านั้น
+            os.environ["TEXT2IMAGE_SDCLI_ROCM"] = rocm
+            assert generate.resolve_sd_cli_rocm() == rocm
+            assert generate.path_tag(rocm) == "กำหนดเอง"  # ป้ายยังไม่แยกเลขรุ่น
             before = os.environ.get("PATH", "")
             assert generate.ensure_rocm_dll_path() == bool(generate.hip_sdk_bin_dirs())
             generate.ensure_rocm_dll_path()  # ซ้ำต้องไม่เติมเบิ้ล
@@ -432,6 +443,12 @@ def test_hip_sdk_dll_path_and_versioned_discovery():
             assert len(after) >= len(before)
         finally:
             generate.app_dir = old_app_dir
+            os.environ["PATH"] = old_path
+            for k, v in old_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
 
 
 def test_face_engine_fallback():
@@ -1421,7 +1438,7 @@ def test_txt2img_ernie_turbo_argv():
         finally:
             subprocess.run = real_run
             generate.SD_CLI, generate.AMUSE_MODELS = old_cli, old_amuse
-    cmd = calls[0]
+    cmd = next(c for c in calls if "-o" in c)
     assert cmd[cmd.index("--diffusion-model") + 1].endswith("ernie-image-turbo-Q8_0.gguf"), cmd
     assert cmd[cmd.index("--llm") + 1].endswith("Ministral-3-3B-Instruct-2512-Q8_0.gguf"), cmd
     assert cmd[cmd.index("--vae") + 1].endswith("diffusion_pytorch_model.safetensors"), cmd
@@ -1497,7 +1514,7 @@ def test_txt2img_boogu_turbo_argv():
         finally:
             subprocess.run = real_run
             generate.SD_CLI, generate.AMUSE_MODELS = old_cli, old_amuse
-    cmd = calls[0]
+    cmd = next(c for c in calls if "-o" in c)
     assert cmd[cmd.index("--diffusion-model") + 1].endswith("boogu_image_turbo_hotfix_bf16.safetensors"), cmd
     assert cmd[cmd.index("--llm") + 1].endswith("Qwen3VL-8B-Instruct-Q8_0.gguf"), cmd
     assert cmd[cmd.index("--vae") + 1].endswith("diffusion_pytorch_model.safetensors"), cmd
