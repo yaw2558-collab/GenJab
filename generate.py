@@ -649,7 +649,7 @@ def _server_gen(cli, model, files, prompt, lora_args, negative, w, h, steps, gui
     model_args = (["--diffusion-model", files["diffusion"]] if "diffusion" in files
                   else ["-m", files["m"]])
     ctx = (model_args + _extra_args(files) + _server_backend_args(cli, model, cancel_event)
-           + list(lora_args))
+           + list(lora_args) + vae_tiling_args(exe, w, h))
     clean, loras = sd_server.split_lora(prompt)
     body = {"prompt": clean, "negative_prompt": negative or "", "steps": int(steps),
             "cfg_scale": float(guidance), "width": int(w), "height": int(h),
@@ -922,6 +922,22 @@ def backend_args(cli=None, model=None, cancel_event=None):
     if os.environ.get("GENJAB_OFFLOAD_CPU", "").strip().lower() in ("1", "true", "yes", "on"):
         out += ["--offload-to-cpu"]
     return out
+
+
+VAE_TILING_MIN_PIXELS = 1024 * 1024  # รูปใหญ่กว่านี้ถึงแบ่ง VAE
+VAE_TILE_SIZE = 512
+
+
+def vae_tiling_args(cli, w, h, scale=None):
+    """argv แบ่ง VAE เป็นชิ้นสำหรับรูปใหญ่ (scale = ตัวคูณ hires) — รูปเล็ก/engine ไม่รองรับคืน [].
+
+    1344x1344 ผ่าน sd-server ไม่แบ่ง: VRAM 15.4 GB ล้นไป RAM; แบ่ง 512: 10.5 GB และเร็วกว่า."""
+    k = float(scale or 1)
+    if w * k * h * k <= VAE_TILING_MIN_PIXELS:
+        return []
+    if not (engine_has(cli, "--vae-tiling") and engine_has(cli, "--vae-tile-size")):
+        return []
+    return ["--vae-tiling", "--vae-tile-size", str(VAE_TILE_SIZE)]
 
 
 def _server_backend_args(cli, model=None, cancel_event=None):
@@ -1414,6 +1430,7 @@ def txt2img(prompt, steps=4, guidance=1.0, size=512, seed=None, negative="", mod
         cmd += control_args(cli, model, control, w, h, td)
         cmd += hires_cmd_args(cli, model, hires)
         cmd += _extra_args(files) + backend_args(cli, model, cancel_event) + MODEL_EXTRA_ARGS.get(model, [])
+        cmd += vae_tiling_args(cli, w, h, hires)
         pv_args, watch = preview_args(cli, td, on_preview)
         p = _run(cmd + pv_args, cancel_event, watch)
         if p.returncode != 0 or not os.path.isfile(out):
@@ -1462,6 +1479,7 @@ def txt2img_batch(prompt, n=2, steps=4, guidance=1.0, size=512, seed=None,
         cmd += control_args(cli, model, control, w, h, td)
         cmd += hires_cmd_args(cli, model, hires)
         cmd += _extra_args(files) + backend_args(cli, model, cancel_event) + MODEL_EXTRA_ARGS.get(model, [])
+        cmd += vae_tiling_args(cli, w, h, hires)
         p = _run(cmd, cancel_event)
         outs = [os.path.join(td, f"b_{i}.png") for i in range(n)]
         if p.returncode != 0 or not all(os.path.isfile(o) for o in outs):
@@ -1871,6 +1889,7 @@ def img2img(init_path, prompt="", strength=0.6, steps=4, guidance=1.0, size=512,
         if negative:
             cmd += ["-n", negative]
         cmd += _extra_args(files) + backend_args(cli, model, cancel_event) + MODEL_EXTRA_ARGS.get(model, [])
+        cmd += vae_tiling_args(cli, w, h)
         pv_args, watch = preview_args(cli, td, on_preview)
         p = _run(cmd + pv_args, cancel_event, watch)
         if p.returncode != 0 or not os.path.isfile(out):
@@ -1941,6 +1960,7 @@ def edit_image(init_path, prompt, refs=None, mask=None, steps=4, guidance=1.0, s
         if negative:
             cmd += ["-n", negative]
         cmd += _extra_args(files) + backend_args(cli, model, cancel_event) + MODEL_EXTRA_ARGS.get(model, [])
+        cmd += vae_tiling_args(cli, w, h)
         pv_args, watch = preview_args(cli, td, on_preview)
         p = _run(cmd + pv_args, cancel_event, watch)
         if p.returncode != 0 or not os.path.isfile(out):

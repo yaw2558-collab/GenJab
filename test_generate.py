@@ -2891,6 +2891,78 @@ def test_hires_txt2img():
             setattr(generate, k, v)
 
 
+def test_vae_tiling_large_images():
+    """รูปใหญ่กว่า 1024x1024 แบ่ง VAE ทุกทางที่เจนรูป (รวม server/hires); รูปเล็กกับ engine เก่าไม่ส่งแฟล็ก."""
+    import os
+    import subprocess
+    import tempfile
+    import generate
+    from PIL import Image
+    names = ("sd_cli_for", "model_files", "_run", "engine_has", "backend_args", "_server_backend_args",
+             "_stop_llm")
+    old = {k: getattr(generate, k) for k in names}
+    old_srv = (generate.sd_server.server_exe_for, generate.sd_server.SERVER.generate)
+    cmds, ctxs = [], []
+    want = ["--vae-tiling", "--vae-tile-size", "512"]
+
+    def fake_run(cmd, *a, **k):
+        cmds.append(cmd)
+        out = cmd[cmd.index("-o") + 1]
+        size = (int(cmd[cmd.index("-W") + 1]), int(cmd[cmd.index("-H") + 1]))
+        for i in range(2):
+            Image.new("RGB", size).save(out.replace("%d", str(i)))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def fake_server(exe, ctx, body, **k):
+        ctxs.append(ctx)
+        return [Image.new("RGB", (8, 8))] * body["batch_size"]
+
+    def tiled(argv):
+        if "--vae-tiling" not in argv:
+            return False
+        i = argv.index("--vae-tiling")
+        assert argv[i:i + 3] == want, argv
+        return True
+
+    generate.sd_cli_for = lambda e=None, m=None: "sd-cli.exe"
+    generate.model_files = lambda m: {"m": "x"}
+    generate._run = fake_run
+    generate.engine_has = lambda c, k: True
+    generate.backend_args = lambda *a, **k: []
+    generate._server_backend_args = lambda *a, **k: []
+    generate._stop_llm = lambda: None
+    generate.sd_server.server_exe_for = lambda cli: "sd-server.exe"
+    generate.sd_server.SERVER.generate = fake_server
+    try:
+        assert generate.vae_tiling_args("x", 1024, 1024) == []  # พอดีเกณฑ์ ไม่แบ่ง
+        assert generate.vae_tiling_args("x", 1344, 768) == []  # ด้านยาวแต่พื้นที่ไม่เกิน
+        assert generate.vae_tiling_args("x", 1344, 1344) == want
+        assert generate.vae_tiling_args("x", 1024, 1024, 1.5) == want  # หลัง hires = 1536
+        with tempfile.TemporaryDirectory() as td:
+            init = os.path.join(td, "in.png")
+            Image.new("RGB", (1344, 1344), "red").save(init)
+            for size, big in ((1024, False), (1344, True)):
+                generate.txt2img("p", model="sdxl-base", size=size)
+                assert tiled(cmds[-1]) == big, cmds[-1]
+                generate.txt2img_batch("p", n=2, model="sdxl-base", size=size)
+                assert tiled(cmds[-1]) == big, cmds[-1]
+                generate.img2img(init, "p", model="sdxl-base", size=size)
+                assert tiled(cmds[-1]) == big, cmds[-1]
+                generate.txt2img("p", model="sdxl-base", size=size, server=True)
+                assert tiled(ctxs[-1]) == big, ctxs[-1]
+                generate.edit_image(init, "p", model=sorted(generate.EDIT_MODELS)[0], size=size)
+                assert tiled(cmds[-1]) == big, cmds[-1]
+        generate.txt2img("p", model="sdxl-base", size=1024, hires=1.5)
+        assert tiled(cmds[-1]), cmds[-1]
+        generate.engine_has = lambda c, k: not k.startswith("--vae-til")
+        generate.txt2img("p", model="sdxl-base", size=1344)
+        assert not tiled(cmds[-1]), cmds[-1]
+    finally:
+        for k, v in old.items():
+            setattr(generate, k, v)
+        generate.sd_server.server_exe_for, generate.sd_server.SERVER.generate = old_srv
+
+
 def test_backend_args():
     import os
     import subprocess
@@ -4711,6 +4783,7 @@ if __name__ == "__main__":
     test_list_upscalers_amuse_dir()
     test_hires_args()
     test_hires_txt2img()
+    test_vae_tiling_large_images()
     test_backend_args()
     test_gpu_mode_helpers()
     test_preview_and_metadata()
