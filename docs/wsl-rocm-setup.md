@@ -1,9 +1,11 @@
 # ติดตั้ง WSL2 + ROCm (สำหรับ Ryzen AI MAX+ 395 / Radeon 8060S)
 
-> สถานะ (29 ธ.ค. 2026): ขั้น Windows (ข้อ 1) ทำและทดสอบแล้วบนเครื่องนี้
-> ขั้น Ubuntu/ROCm (ข้อ 2-4) รอดำเนินการหลังรีสตาร์ท — จะมาอัปเดตผลตรงนี้
+> สถานะ (29 ธ.ค. 2026): ทำครบทุกขั้นบนเครื่องนี้แล้ว — `RESULT: ALL DONE`
+> Ubuntu 24.04.5, WSL 3.0.5.0 (kernel 6.18.58.1), ROCm 7.2.0, ไดรเวอร์ AMD 32.0.32031.5009
 
 สคริปต์ทั้งหมดอยู่ใน [tools/wsl/](../tools/wsl/) รันตามลำดับ 1 → 2 → 3
+มีสคริปต์ซ่อม `Update-WSL.ps1` (อัปเดต WSL แบบ elevated) ไว้ใช้ตอนแก้ปัญหา
+GPU มองไม่เห็น — ดูหัวข้อแก้ปัญหาด้านล่าง
 
 ## ของที่ต้องมีก่อนเริ่ม
 
@@ -90,6 +92,23 @@ Windows ได้ที่ `\\wsl$\Ubuntu-24.04\home\<user>\`
 - ห้ามตั้ง `PYTORCH_HIP_ALLOC_CONF` (ทำ PyTorch แครชบน gfx1151)
 - ตัวช่วยความเร็ว: `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`
   (สคริปต์ตั้งให้แล้ว)
+
+## แก้ปัญหา: rocminfo เห็นแต่ CPU (ไม่มี gfx1151)
+
+ทั้งที่ `/dev/dxg` มีอยู่ — เคยเจอบนเครื่องนี้หลังติดตั้งใหม่ วิธีแก้:
+
+1. อัปเดต WSL (จะมี UAC เด้ง → กด **Yes**):
+
+   ```powershell
+   Start-Process powershell -Verb RunAs -Wait -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PWD\tools\wsl\Update-WSL.ps1`""
+   ```
+
+2. ปิด VM แล้วบูตใหม่: `wsl --shutdown`
+3. รันสคริปต์ข้อ 3 ซ้ำ (รองรับรันซ้ำ ขั้นที่เสร็จแล้วจะข้ามไปเอง)
+
+บนเครื่องนี้ `wsl --update` รายงานว่าใหม่อยู่แล้ว (WSL 3.0.5.0)
+แต่หลัง `wsl --shutdown` แล้วรันสคริปต์ใหม่ `rocminfo` ก็เจอ
+`gfx1151` และโปรแกรม HIP ทดสอบรันบน GPU ผ่านทันที
 
 ## ใช้กับ Docker (ถ้าต้องการ)
 

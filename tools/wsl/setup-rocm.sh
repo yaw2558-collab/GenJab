@@ -11,7 +11,7 @@ ok()   { echo "RESULT: OK - $1"; }
 
 echo "=== 0. Preflight ==="
 grep -E '^(NAME|VERSION)=' /etc/os-release || true
-test -f /dev/dxg || fail "/dev/dxg missing - no WSL GPU support (update AMD driver / wsl --update)"
+test -e /dev/dxg || fail "/dev/dxg missing - no WSL GPU support (update AMD driver / wsl --update)"
 ls /usr/lib/wsl/lib/ || fail "/usr/lib/wsl/lib missing"
 echo "cpus=$(nproc)"; free -g | head -2
 
@@ -86,7 +86,7 @@ else
   echo "~/.bashrc already configured"
 fi
 export HSA_ENABLE_DXG_DETECTION=1
-export LD_LIBRARY_PATH="$ROCM_LIB:$LD_LIBRARY_PATH"
+export LD_LIBRARY_PATH="$ROCM_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export PATH="$ROCM_BIN:/opt/rocm/bin:$PATH"
 
 echo "=== 8. Verify: rocminfo ==="
