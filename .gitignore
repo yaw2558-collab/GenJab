@@ -34,3 +34,6 @@ install*.log
 x.wav
 # TripoSR weights (downloaded, ~1.6 GB)
 local3d-models/
+# WSL setup script logs, wget output
+tools/wsl/*.log
+wget-log*
