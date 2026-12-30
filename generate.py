@@ -1753,8 +1753,12 @@ def img2img(init_path, prompt="", strength=0.6, steps=4, guidance=1.0, size=512,
             seed=None, negative="", model="sd-turbo", width=None, height=None,
             lora=None, lora_strength=1.0, face_ref=None, face_strength=0.6,
             mask=None, cancel_event=None, engine=None, on_preview=None, server=False):
-    """แปลงรูปต้นฉบับตาม prompt คืน (PIL Image, seed ที่ใช้จริง) — on_preview/server ดู txt2img
-    (คงหน้าเดิมใช้ sd-cli เสมอ: server ไม่มี IP-Adapter).
+    """แปลงรูปต้นฉบับตาม prompt คืน (PIL Image, seed ที่ใช้จริง) — on_preview/server ดู txt2img.
+
+    คงหน้าเดิม (face_ref): ถ้ามี engine ที่ยังมี --ip-adapter (เช่น 1106) ใช้ตัวนั้น;
+    ถ้าไม่มีเลยและ face_ref คือรูปต้นฉบับไฟล์เดียวกัน ถอยไป img2img ธรรมดาด้วยบิลด์
+    ที่เลือก (ล็อก strength ไม่เกิน 0.5 เพื่อไม่ให้หน้าหลุด) — รูปอ้างอิงต่างไฟล์
+    ยังต้องใช้ 1106 อยู่ (server ใช้ได้เฉพาะทางถอยนี้ เพราะไม่ต้องใช้ IP-Adapter)."
 
     strength 0..1 (น้อย = คงรูปเดิมมาก) — ขนาดผลลัพธ์ย่อจากรูปต้นฉบับให้ด้านยาว = size.
     mask = path รูปมาสก์ (ขาว = เจนใหม่, ดำ = คงเดิม) ใช้ทำ inpaint เฉพาะจุด."""
@@ -1792,15 +1796,32 @@ def img2img(init_path, prompt="", strength=0.6, steps=4, guidance=1.0, size=512,
         fs = None
     if mask and not os.path.isfile(mask):
         raise FileNotFoundError(f"ไม่พบรูปมาสก์: {mask}")
+    use_ip_adapter = False
     if face_ref:
-        _, cli = face_engine(engine, model)  # Amuse 4.0 ไม่มี --ip-adapter → สลับไปตัวที่มี
+        try:
+            _, cli = face_engine(engine, model)  # Amuse 4.0 ไม่มี --ip-adapter → สลับไปตัวที่มี
+        except RuntimeError as e:
+            if "sdcli-1106" not in str(e):
+                raise
+            if os.path.abspath(face_ref) != os.path.abspath(init_path):
+                raise RuntimeError(
+                    "รูปอ้างอิงใบหน้าแยกไฟล์ต้องใช้ engine ที่มี --ip-adapter "
+                    "(วางบิลด์ 1106 ไว้ที่ sdcli-1106/bin/ ข้างโปรแกรม) — "
+                    "ถ้าไม่มี ใช้โหมดคงหน้าเดิมจากรูปต้นฉบับ (--keep-face) "
+                    "ซึ่งใช้บิลด์ใหม่ได้") from e
+            # face_ref คือรูปต้นฉบับไฟล์เดียวกัน: img2img ธรรมดาก็คงหน้าได้ตาม strength;
+            # ล็อกไว้ไม่เกิน 0.5 เพื่อไม่ให้หน้าหลุดเมื่อไม่มี IP-Adapter ช่วยดึงหน้า
+            s = min(s, 0.5)
+            cli = sd_cli_for(engine, model)
+        else:
+            use_ip_adapter = True
     else:
         cli = sd_cli_for(engine, model)
     if seed is None:
         seed = random.randint(0, 2**31 - 1)
     files = model_files(model)
     face_args = []
-    if face_ref:
+    if face_ref and use_ip_adapter:
         face_files = ip_adapter_files()
         face_args = ["--clip_vision", face_files["clip_vision"],
                      "--ip-adapter", face_files["ip_adapter"],
@@ -1810,7 +1831,7 @@ def img2img(init_path, prompt="", strength=0.6, steps=4, guidance=1.0, size=512,
         with Image.open(init_path) as im:
             iw, ih = im.size
         w, h = fit_init_size(iw, ih, size)
-    if server and not face_ref:
+    if server and not use_ip_adapter:
         with tempfile.TemporaryDirectory() as std:
             mask_fit = None
             if mask:  # ขนาดมาสก์ต้องเท่ารูปต้นฉบับ (เหมือนทาง sd-cli)

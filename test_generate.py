@@ -2199,6 +2199,72 @@ def test_img2img_face_sends_argv():
     assert cmd[cmd.index("--ip-adapter-strength") + 1] == "0.7", cmd
 
 
+def test_img2img_keepface_fallback_no_ipadapter():
+    """ไม่มี engine ไหนเหลือ --ip-adapter: face_ref ไฟล์เดียวกับ init → img2img ธรรมดา
+    (strength ล็อกไม่เกิน 0.5, ไม่มี --ip-adapter ใน argv); face_ref ต่างไฟล์ → raise."""
+    import os
+    import subprocess
+    import tempfile
+    import types
+    import generate
+    from PIL import Image
+    calls = []
+    real_run = subprocess.run
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        out = cmd[cmd.index("-o") + 1]
+        Image.new("RGB", (8, 8)).save(out)
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    with tempfile.TemporaryDirectory() as td:
+        fake_exe = os.path.join(td, "sd-cli.exe")
+        fake_model = os.path.join(td, "sd_xl_turbo_1.0_fp16.safetensors")
+        open(fake_exe, "w").close()
+        open(fake_model, "w").close()
+        init = os.path.join(td, "in.png")
+        Image.new("RGB", (200, 100), (10, 20, 30)).save(init)
+        other = os.path.join(td, "other.png")
+        Image.new("RGB", (200, 100), (30, 20, 10)).save(other)
+        old = (generate.SD_CLI, generate.SD_CLI_ALT, generate.SD_CLI_ROCM,
+               generate.SDXL_TURBO, generate.DEFAULT_ENGINE)
+        old_cache = dict(generate._ENGINE_HELP_CACHE)
+        generate.SD_CLI, generate.SD_CLI_ALT, generate.SD_CLI_ROCM = fake_exe, "", ""
+        generate.SDXL_TURBO, generate.DEFAULT_ENGINE = fake_model, "amuse"
+        generate._ENGINE_HELP_CACHE.clear()
+        generate._ENGINE_HELP_CACHE[fake_exe] = "--control-net usage"  # ไม่มี --ip-adapter
+        subprocess.run = fake_run
+        try:
+            img, seed = generate.img2img(init, "festive", strength=0.9, steps=1,
+                                         size=256, seed=3, model="sdxl-turbo",
+                                         face_ref=init, face_strength=0.7)
+            assert seed == 3 and img.size == (8, 8)
+            cmd = next(c for c in calls if "-o" in c)
+            assert "--ip-adapter" not in cmd, cmd
+            assert "--clip_vision" not in cmd, cmd
+            assert cmd[cmd.index("--strength") + 1] == "0.5", cmd  # ล็อกจาก 0.9
+            calls.clear()
+            generate.img2img(init, "festive", strength=0.3, steps=1,
+                             size=256, seed=4, model="sdxl-turbo",
+                             face_ref=init, face_strength=0.7)
+            cmd = next(c for c in calls if "-o" in c)
+            assert cmd[cmd.index("--strength") + 1] == "0.3", cmd  # ต่ำอยู่แล้วไม่แตะ
+            try:
+                generate.img2img(init, "festive", strength=0.5, steps=1,
+                                 size=256, seed=5, model="sdxl-turbo",
+                                 face_ref=other, face_strength=0.7)
+            except RuntimeError as e:
+                assert "1106" in str(e), e
+            else:
+                raise AssertionError("face_ref ต่างไฟล์ควร raise RuntimeError")
+        finally:
+            subprocess.run = real_run
+            (generate.SD_CLI, generate.SD_CLI_ALT, generate.SD_CLI_ROCM,
+             generate.SDXL_TURBO, generate.DEFAULT_ENGINE) = old
+            generate._ENGINE_HELP_CACHE.clear()
+            generate._ENGINE_HELP_CACHE.update(old_cache)
+
+
 def test_img2img_face_sdxl_turbo():
     import os
     import tempfile
@@ -4588,6 +4654,7 @@ if __name__ == "__main__":
     test_ip_adapter_files_found_and_missing()
     test_img2img_face_invalid_without_sdcli()
     test_img2img_face_sends_argv()
+    test_img2img_keepface_fallback_no_ipadapter()
     test_img2img_mask_argv()
     test_edit_image()
     test_edit_cli()

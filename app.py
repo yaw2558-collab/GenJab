@@ -871,15 +871,23 @@ class App(ctk.CTk):
                 messagebox.showwarning("เตือน", "คงหน้าเดิมใช้ได้กับโมเดล SDXL เท่านั้น — เปลี่ยนเป็น SDXL-Turbo/Base หรือเอาติ๊กออก")
                 return
             if keep_face and not model.startswith("comfy-"):
-                # Amuse 4.0 ถอด --ip-adapter ออก → สลับไป engine ที่ยังมี (เช่น 1106) ให้เอง
+                # Amuse 4.0 ถอด --ip-adapter ออก → สลับไป engine ที่ยังมี (เช่น 1106) ให้เอง;
+                # ถ้าไม่มีเลย img2img จะคงหน้าแบบ strength ต่ำด้วยบิลด์ที่เลือกแทน
                 try:
                     face_eng, _ = face_engine(engine, model)
-                except (FileNotFoundError, RuntimeError) as e:
+                except FileNotFoundError as e:
                     messagebox.showwarning("เตือน", str(e))
                     return
-                if face_eng != engine:
-                    face_note = f" (คงหน้าเดิมใช้ {engine_label(face_eng)})"
-                    engine = face_eng
+                except RuntimeError as e:
+                    if "sdcli-1106" in str(e):
+                        face_note = " (คงหน้าเดิมแบบ img2img)"
+                    else:
+                        messagebox.showwarning("เตือน", str(e))
+                        return
+                else:
+                    if face_eng != engine:
+                        face_note = f" (คงหน้าเดิมใช้ {engine_label(face_eng)})"
+                        engine = face_eng
             if not init_path or not os.path.isfile(init_path):
                 messagebox.showwarning("เตือน", "เลือกรูปต้นฉบับก่อน (ปุ่ม เลือก...)")
                 return

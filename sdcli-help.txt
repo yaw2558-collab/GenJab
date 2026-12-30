@@ -1,4 +1,4 @@
-stable-diffusion.cpp version unknown, commit a70c685
+stable-diffusion.cpp version unknown, commit 400a530
 Usage: sd-cli.exe [options]
 
 CLI Options:
