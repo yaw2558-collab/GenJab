@@ -248,11 +248,14 @@ def available_engines():
 
 
 def path_tag(path):
-    """ชื่อสั้นของ path sd-cli ไว้โชว์ใน GUI (1106 / new / amuse / bundled / กำหนดเอง)."""
+    """ชื่อสั้นของ path sd-cli ไว้โชว์ใน GUI (1106 / 1352 / rocm-1352 / new / amuse / bundled / กำหนดเอง)."""
     low = (path or "").lower()
     for d in ALT_ENGINE_DIRS:
         if d in low:
             return d.replace("sdcli-", "")
+    m = re.search(r"[\\/]sdcli-((?:rocm-)?\d+)[\\/]", low)
+    if m:
+        return m.group(1)
     if "amuse" in low:
         return "amuse"
     if "runtime" in low:
@@ -266,7 +269,7 @@ def alt_engine_tag():
 
 
 def rocm_engine_tag():
-    """ชื่อสั้นของ engine ROCm ไว้โชว์ใน GUI (rocm / กำหนดเอง)."""
+    """ชื่อสั้นของ engine ROCm ไว้โชว์ใน GUI (rocm-1352 / กำหนดเอง)."""
     return path_tag(SD_CLI_ROCM)
 
 
@@ -337,6 +340,7 @@ def sd_cli_for(engine=None, model=None):
 
 
 IP_ADAPTER_FLAG = "--ip-adapter"
+FACE_IMG2IMG_MAX_STRENGTH = 0.5  # เพดานความแรงตอนคงหน้าเดิมโดยไม่มี IP-Adapter
 # ลำดับ engine สำรองตอนตัวที่เลือกไม่มี --ip-adapter (sd.cpp 1132+/Amuse 4.0 ถอดออกแล้ว)
 FACE_FALLBACK_ORDER = ("alt", "rocm", "amuse")
 
@@ -1811,7 +1815,7 @@ def img2img(init_path, prompt="", strength=0.6, steps=4, guidance=1.0, size=512,
                     "ซึ่งใช้บิลด์ใหม่ได้") from e
             # face_ref คือรูปต้นฉบับไฟล์เดียวกัน: img2img ธรรมดาก็คงหน้าได้ตาม strength;
             # ล็อกไว้ไม่เกิน 0.5 เพื่อไม่ให้หน้าหลุดเมื่อไม่มี IP-Adapter ช่วยดึงหน้า
-            s = min(s, 0.5)
+            s = min(s, FACE_IMG2IMG_MAX_STRENGTH)
             cli = sd_cli_for(engine, model)
         else:
             use_ip_adapter = True

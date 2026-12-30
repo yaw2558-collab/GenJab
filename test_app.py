@@ -481,6 +481,13 @@ def test_collect_settings_maps_widgets():
         "keep_model": True, "translate_local": False, "npu_translate": True, "hires": True, "gpu": "dual"}
 
 
+def test_face_img2img_note():
+    from app import face_img2img_note
+    assert "0.5" in face_img2img_note(0.9)
+    assert "0.5" not in face_img2img_note(0.5)  # ไม่ได้ลด ไม่ต้องบอก
+    assert "img2img" in face_img2img_note(0.3)
+
+
 def test_engine_labels_roundtrip():
     from app import DEFAULT_ENGINE, engine_id, engine_label
     assert engine_id(engine_label("amuse")) == "amuse"
@@ -1444,6 +1451,7 @@ if __name__ == "__main__":
     test_normalize_settings_falls_back()
     test_save_out_dir_merges()
     test_collect_settings_maps_widgets()
+    test_face_img2img_note()
     test_engine_labels_roundtrip()
     test_show_result_clears_seed()
     test_restore_settings_applies()

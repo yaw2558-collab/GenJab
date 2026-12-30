@@ -21,7 +21,7 @@ from appcore import (flatten_alpha, ACCENT, ACCENT_HOVER, BODY_FONT, DEFAULT_PRO
                      load_settings, lora_menu_names, model_id, model_label, next_path, next_paths, next_vid_path,
                      next_vid_paths, normalize_settings, params_to_settings,
                      read_params, save_out_dir, save_png, save_settings, unique_path)
-from generate import (DEFAULT_ENGINE, EDIT_MAX_REFS, EDIT_MODELS, edit_image, HIRES_SCALE, I2V_MODELS, supports_hires, IP_ADAPTER_MODELS, NO_STYLE, RATIOS, face_engine, supports_ip_adapter,
+from generate import (DEFAULT_ENGINE, FACE_IMG2IMG_MAX_STRENGTH, EDIT_MAX_REFS, EDIT_MODELS, edit_image, HIRES_SCALE, I2V_MODELS, supports_hires, IP_ADAPTER_MODELS, NO_STYLE, RATIOS, face_engine, supports_ip_adapter,
                       CONTROL_TYPES, CONTROLNET_HINT, list_controlnets, supports_controlnet,
                       RESTYLE_FPS_CHOICES, STYLE_PRESETS, VIDEO_MODELS, GenerationCancelled,
                       GPU_MODES, apply_gpu_mode, current_gpu_mode, gpu_id, gpu_label,
@@ -102,6 +102,13 @@ class OutpaintDialog(ctk.CTkToplevel):
                 "expand": exp, "position": pos}
         self.destroy()
         self.on_ok(plan)
+
+
+def face_img2img_note(strength):
+    """ข้อความสถานะตอนคงหน้าเดิมโดยไม่มี IP-Adapter — บอกด้วยถ้าความแรงที่ตั้งถูกลดลง."""
+    if round(float(strength), 2) > FACE_IMG2IMG_MAX_STRENGTH:
+        return f" (คงหน้าเดิมแบบ img2img — ลดความแรงเหลือ {FACE_IMG2IMG_MAX_STRENGTH})"
+    return " (คงหน้าเดิมแบบ img2img)"
 
 
 class App(ctk.CTk):
@@ -880,7 +887,7 @@ class App(ctk.CTk):
                     return
                 except RuntimeError as e:
                     if "sdcli-1106" in str(e):
-                        face_note = " (คงหน้าเดิมแบบ img2img)"
+                        face_note = face_img2img_note(self.strength.get())
                     else:
                         messagebox.showwarning("เตือน", str(e))
                         return

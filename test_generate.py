@@ -319,6 +319,9 @@ def test_path_tag():
     assert generate.path_tag(
         r"C:\Users\u\AppData\Local\Amuse\RuntimeStableDiffusionCpp\vulkan\sd-cli.exe") == "amuse"
     assert generate.path_tag(r"C:\GenJab\runtime\sd-cli.exe") == "bundled"
+    assert generate.path_tag(r"C:\x\sdcli-1352\bin\sd-cli.exe") == "1352"
+    assert generate.path_tag(r"C:\x\sdcli-rocm-1352\bin\sd-cli.exe") == "rocm-1352"
+    assert generate.path_tag(r"C:\x\my-build\sd-cli.exe") == "กำหนดเอง"
     assert generate.path_tag("") == "—"
 
 
@@ -433,7 +436,7 @@ def test_hip_sdk_dll_path_and_versioned_discovery():
             assert generate.resolve_sd_cli_rocm() == ""  # รุ่นมีเลขเลือกผ่าน env เท่านั้น
             os.environ["TEXT2IMAGE_SDCLI_ROCM"] = rocm
             assert generate.resolve_sd_cli_rocm() == rocm
-            assert generate.path_tag(rocm) == "กำหนดเอง"  # ป้ายยังไม่แยกเลขรุ่น
+            assert generate.path_tag(rocm) == "rocm-1158"
             before = os.environ.get("PATH", "")
             assert generate.ensure_rocm_dll_path() == bool(generate.hip_sdk_bin_dirs())
             generate.ensure_rocm_dll_path()  # ซ้ำต้องไม่เติมเบิ้ล
