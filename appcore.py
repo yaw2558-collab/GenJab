@@ -209,6 +209,7 @@ def next_paths(out_dir, n, prefix="pic", ext=".png"):
 
 
 DEFAULT_PROMPT = "a cute robot holding a red umbrella, digital art"
+STEPS_MAX = 60  # เพดาน steps ของสไลเดอร์ + ตอนอ่านค่าที่จำไว้
 
 
 def default_settings():
@@ -280,7 +281,7 @@ def normalize_settings(d):
     if "lora" in d:
         s["lora"] = str(d["lora"])
     s["lora_strength"] = _num(d.get("lora_strength"), 1.0, 0.1, 2.0)
-    s["steps"] = int(_num(d.get("steps"), 4, 1, 30))
+    s["steps"] = int(_num(d.get("steps"), 4, 1, STEPS_MAX))
     s["cfg"] = _num(d.get("cfg"), 1.0, 1.0, 7.0)
     if "seed" in d:
         s["seed"] = str(d["seed"])

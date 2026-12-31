@@ -15,7 +15,7 @@ from appcore import (flatten_alpha, ACCENT, ACCENT_HOVER, BODY_FONT, DEFAULT_PRO
                      FLOW_URL, GALLERY_LIMIT, HEAD_FONT, KINOLOCAL_EXPORT_SUBDIR, KINOLOCAL_URL,
                      MISSING_TAG, MODE_CONVERT, MODE_EDIT, MODE_TXT, NO_UPSCALER,
                      MODEL_DEFAULTS, MODEL_DEFAULTS_FALLBACK, MODEL_IDS, MODEL_SIZES,
-                     LOCAL_OUT_DIR, NAS_OUT_DIR, OUT_DIR, TITLE_FONT, copy_to_flow, copy_to_kinolocal,
+                     LOCAL_OUT_DIR, NAS_OUT_DIR, OUT_DIR, STEPS_MAX, TITLE_FONT, copy_to_flow, copy_to_kinolocal,
                      ctk_image_size, default_settings,
                      build_model_menu, engine_id, engine_label, fit_size, gen_params, load_gallery_thumbs, load_out_dir,
                      load_settings, lora_menu_names, model_id, model_label, next_path, next_paths, next_vid_path,
@@ -360,7 +360,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(steps_row, text="Steps", font=HEAD_FONT).pack(side="left")
         self.steps_val = ctk.CTkLabel(steps_row, text="4", font=BODY_FONT, width=30)
         self.steps_val.pack(side="right")
-        self.steps = ctk.CTkSlider(setup, from_=1, to=30, number_of_steps=29, command=self.on_steps)
+        self.steps = ctk.CTkSlider(setup, from_=1, to=STEPS_MAX, number_of_steps=STEPS_MAX - 1, command=self.on_steps)
         self.steps.set(4)
         self.steps.pack(fill="x", padx=16, pady=(0, 6))
 

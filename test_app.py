@@ -976,7 +976,7 @@ def test_params_to_settings_merges_and_validates():
                             "steps": 999, "seed": "42", "out_dir": "theirs", "count": "4",
                             "junk": 1}, cur)
     assert s["prompt"] == "new" and s["model"] == "anima-turbo" and s["size"] == "1344"
-    assert s["steps"] == 30  # ค่าเกินช่วงถูกบีบ
+    assert s["steps"] == 60  # ค่าเกินช่วงถูกบีบ
     assert s["seed"] == "42"
     assert s["out_dir"] == "mine" and s["count"] == "2"  # คงค่าของเครื่องนี้
     assert "junk" not in s
@@ -997,7 +997,7 @@ def test_model_defaults_consistent():
     assert set(MODEL_DEFAULTS) <= set(MODEL_IDS.values())
     for mid, d in MODEL_DEFAULTS.items():
         assert d["size"] in MODEL_SIZES[mid], (mid, d)
-        assert 1 <= d["steps"] <= 30
+        assert 1 <= d["steps"] <= 60
 
 
 def test_on_model_change_uses_table():
