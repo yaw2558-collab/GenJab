@@ -3,7 +3,40 @@ import contextlib
 import os
 import tempfile
 
+import gpu_lock
 from app import LOCAL_OUT_DIR, NAS_OUT_DIR, OUT_DIR, load_out_dir, next_path, save_out_dir
+
+
+gpu_lock.LOCK.path = os.path.join(tempfile.mkdtemp(prefix="genjab-app-test-"), "gpu.lock")
+
+
+def test_gpu_job_waits_and_cancels():
+    """งานในแอปรอเว็บเจนเสร็จก่อน, ยกเลิกระหว่างรอไม่เริ่มงาน."""
+    import threading
+    import types
+    import app
+    ran, calls = [], []
+    job = app.gpu_job(lambda self: ran.append(1))
+    ns = types.SimpleNamespace(cancel_event=threading.Event(), after=lambda ms, fn, *a: calls.append((fn, a)),
+                               _gpu_waiting="wait", _gpu_ready="ready", show_cancelled="cancelled")
+    web = gpu_lock.GpuLock(gpu_lock.LOCK.path)
+
+    def start():
+        t = threading.Thread(target=job, args=(ns,))
+        t.start()
+        t.join(1.2)
+        assert t.is_alive() and not ran
+        return t
+    with web.hold("หน้าเว็บ"):
+        t = start()
+        assert calls == [("wait", ({"who": "หน้าเว็บ", "detail": ""},))], calls
+        ns.cancel_event.set()
+        t.join(5)
+        assert not ran and calls[-1][0] == "cancelled", calls
+        ns.cancel_event.clear()
+        t = start()
+    t.join(5)
+    assert ran == [1] and calls[-1][0] == "ready", calls
 
 
 def test_next_path_empty_dir():
@@ -1496,4 +1529,5 @@ if __name__ == "__main__":
     test_model_ready_comfy_and_missing()
     test_on_model_change_warns_missing()
     test_lora_menu_hides_epochs()
+    test_gpu_job_waits_and_cancels()
     print("app logic OK")

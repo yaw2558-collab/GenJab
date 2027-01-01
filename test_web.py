@@ -11,6 +11,7 @@ from PIL import Image
 
 import appcore
 import generate
+import gpu_lock
 import local_llm
 import web_app as w
 
@@ -23,7 +24,8 @@ class WebTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.out = os.path.join(self.tmp.name, "out")
         for obj, name, val in (
-                (w, "FALLBACK_DIR", os.path.join(self.tmp.name, "fallback")), (w, "LOGIN_DELAY", 0),
+                (w, "FALLBACK_DIR", os.path.join(self.tmp.name, "fallback")), (w, "LOGIN_DELAY", 0), (w, "YIELD", 0),
+                (gpu_lock, "LOCK", gpu_lock.GpuLock(os.path.join(self.tmp.name, "gpu.lock"))),
                 (appcore, "model_ready", lambda m: m != "sdxl-base"),
                 (generate, "txt2img", self.fake), (generate, "list_loras", lambda: {"good": "g", "bad": "b"}),
                 (generate, "lora_compatible", lambda lo, m: lo != "bad"),
@@ -178,6 +180,25 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.gen()[0], 400)
         self.hold.set()
         self.wait(ids[-1], "done")
+
+    def test_waits_for_app(self):
+        app = gpu_lock.GpuLock(gpu_lock.LOCK.path)  # แทนโปรแกรมแอปอีกตัว
+        said = []
+        self.jobs.notify = lambda *a: said.append(a)
+        with app.hold("แอปบนเครื่อง"):
+            a, b = self.gen()[1]["id"], self.gen()[1]["id"]
+            end = time.time() + 5
+            while not self.req("GET", "/api/state")[1]["jobs"][1]["waiting"] and time.time() < end:
+                time.sleep(0.01)
+            self.assertEqual(self.wait(a, "running")["waiting"], "แอปบนเครื่อง")
+            self.assertEqual(self.calls, [])
+            self.req("POST", "/api/cancel", {"id": a})  # ยกเลิกระหว่างรอ
+            self.assertEqual(self.wait(a, "cancelled")["waiting"], "")
+        self.wait(b, "done")
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(len(said), 1)  # สั่งติดกันเด้งครั้งเดียว
+        self.assertIn("แอปบนเครื่อง", said[0][1])
+        self.assertIn("127.0.0.1", said[0][1])
 
     def test_error_does_not_stop_queue(self):
         self.boom = RuntimeError("โมเดลพัง")

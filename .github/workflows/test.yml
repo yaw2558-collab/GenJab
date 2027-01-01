@@ -58,3 +58,5 @@ jobs:
           python test_mcp_server.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python test_web.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python test_gpu_lock.py

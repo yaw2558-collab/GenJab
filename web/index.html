@@ -125,7 +125,7 @@ async function poll(){
     $('#queue').hidden=!list.length;
     $('#jobs').replaceChildren(...list.map(j=>{
       const row=el('div',null,'job'),t=el('div');t.append(el('p',j.prompt));
-      t.append(el('small',(j.translating?'กำลังแปลไทยเป็นอังกฤษ':STATUS[j.status])+(j.translating?'':j.status==='running'?` รูปที่ ${Math.min(j.images.length+1,j.count)}/${j.count} · ${j.elapsed} วิ`:` · ${j.count} รูป`)+' · '+j.model));
+      t.append(el('small',j.waiting?`รอคิว — ${j.waiting}กำลังเจนอยู่ เสร็จแล้วเริ่มให้เอง`:(j.translating?'กำลังแปลไทยเป็นอังกฤษ':STATUS[j.status])+(j.translating?'':j.status==='running'?` รูปที่ ${Math.min(j.images.length+1,j.count)}/${j.count} · ${j.elapsed} วิ`:` · ${j.count} รูป`)+' · '+j.model));
       if(j.error)t.append(el('p',j.error,'err'));row.append(t);
       if(j.status!=='error'){const b=el('button','ยกเลิก');b.type='button';b.onclick=async()=>{b.disabled=true;try{await api('/api/cancel',{id:j.id});}catch{}poll();};row.append(b);}
       return row;}));

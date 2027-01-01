@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import appcore
 import generate
+import gpu_lock
 import local_llm
 import sd_server
 from cloud_translate import has_thai
@@ -43,6 +44,8 @@ MAX_COUNT = 8
 MAX_PENDING = 20
 KEEP_JOBS = 30
 GALLERY_LIMIT = 60
+YIELD = 0.6  # เว้นระหว่างงาน (> gpu_lock.POLL) ให้แอปที่รออยู่ได้คิวบ้าง
+NOTIFY_GAP = 5.0  # สั่งรัว ๆ ไม่เด้งซ้อน
 LOGIN_DELAY = 1.0  # เดารหัสได้ไม่เกินวินาทีละครั้งทั้งเซิร์ฟเวอร์
 
 
@@ -65,6 +68,12 @@ def load_config(path=None):
         with open(path, "w", encoding="utf-8") as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
     return cfg
+
+
+def toast(title, body):
+    """แจ้งเตือนมุมจอของเครื่องนี้ (เธรดแยก ไม่หน่วงคำสั่งจากมือถือ)."""
+    from check_updates import notify
+    threading.Thread(target=notify, args=(title, body), daemon=True).start()
 
 
 def session_token(cfg):
@@ -134,25 +143,37 @@ def parse_job(d):
 class Jobs:
     """คิวเจนรูป — ทำทีละงาน (การ์ดจอชุดเดียว), ยกเลิกได้ทั้งที่รออยู่และกำลังเจน."""
 
-    def __init__(self, out_dir, engine=None):
-        self.out_dir, self.engine = out_dir, engine
+    def __init__(self, out_dir, engine=None, notify=None):
+        self.out_dir, self.engine, self.notify = out_dir, engine, notify
+        self._notified = None
         self.cond = threading.Condition()
         self.jobs = collections.OrderedDict()
 
     def start(self):
         threading.Thread(target=self._loop, daemon=True).start()
 
-    def add(self, params):
+    def add(self, params, client=""):
         with self.cond:
-            if sum(j["status"] in ("queued", "running") for j in self.jobs.values()) >= MAX_PENDING:
+            ahead = sum(j["status"] in ("queued", "running") for j in self.jobs.values())
+            if ahead >= MAX_PENDING:
                 raise ValueError("คิวเต็มแล้ว รอสักครู่")
             jid = secrets.token_hex(6)
             self.jobs[jid] = {"id": jid, "status": "queued", "params": params, "images": [],
-                              "error": "", "started": None, "translating": False, "cancel": threading.Event()}
+                              "error": "", "started": None, "translating": False, "waiting": "",
+                              "cancel": threading.Event()}
             done = [k for k, j in self.jobs.items() if j["status"] not in ("queued", "running")]
             for k in done[:max(0, len(self.jobs) - KEEP_JOBS)]:
                 del self.jobs[k]
             self.cond.notify()
+            now = time.monotonic()
+            tell = self.notify and (self._notified is None or now - self._notified >= NOTIFY_GAP)
+            if tell:
+                self._notified = now
+        if tell:
+            busy = gpu_lock.LOCK.other()
+            when = f"รอ{busy['who']}เจนเสร็จก่อน" if busy else f"รออีก {ahead} งาน" if ahead else "เริ่มเจนเลย"
+            self.notify("มีคนสั่งเจนรูปจากเว็บ",
+                        f"{appcore.model_label(params['model'])} {params['count']} รูป จาก {client or '?'} — {when}")
         return jid
 
     def cancel(self, jid):
@@ -171,7 +192,7 @@ class Jobs:
     def snapshot(self):
         with self.cond:
             return [{"id": j["id"], "status": j["status"], "prompt": j["params"]["prompt"],
-                     "translating": j["translating"],
+                     "translating": j["translating"], "waiting": j["waiting"],
                      "model": appcore.model_label(j["params"]["model"]), "count": j["params"]["count"],
                      "images": list(j["images"]), "error": j["error"],
                      "elapsed": int(time.time() - j["started"]) if j["status"] == "running" else None}
@@ -187,6 +208,7 @@ class Jobs:
                         self.cond.wait()
                 job.update(status="running", started=time.time())
             self.run(job)
+            time.sleep(YIELD)
 
     def _translate(self, job):
         """แปล prompt/negative ไทย→อังกฤษในเครื่อง คืนค่าชุดใหม่ (ต้นฉบับไทยอยู่ใน prompt_th)."""
@@ -209,32 +231,44 @@ class Jobs:
                 out[k + "_th"] = p[k]
         return out
 
+    def _set(self, job, **kw):
+        with self.cond:
+            job.update(kw)
+
     def run(self, job):
-        """เจนทีละรูป (โมเดลค้างใน sd-server) รูปที่เสร็จแล้วโผล่ในแกลเลอรีทันที."""
+        """รอคิวการ์ดจอ (ร่วมกับแอป/MCP) แล้วเจน — จบแบบไหนคิวก็เดินต่อ."""
         status, error = "done", ""
+        p = job["params"]
         try:
-            p = self._translate(job)
-            stamp = time.strftime("%Y%m%d_%H%M%S") + "_" + secrets.token_hex(3)
-            for i in range(p["count"]):
-                if job["cancel"].is_set():
-                    raise generate.GenerationCancelled()
-                img, seed = generate.txt2img(
-                    p["prompt"], steps=p["steps"], guidance=p["cfg"], size=int(p["size"]),
-                    seed=None if p["seed"] is None else p["seed"] + i, negative=p["negative"],
-                    model=p["model"], ratio=p["ratio"], lora=p["lora"] or None,
-                    lora_strength=p["lora_strength"], cancel_event=job["cancel"],
-                    engine=self.engine, server=True)
-                name = f"web_{stamp}_{i + 1}.png"
-                self._save(img, name, appcore.gen_params(dict(p, mode=appcore.MODE_TXT, source="web"), seed))
-                with self.cond:
-                    job["images"].append(name)
-        except generate.GenerationCancelled:
+            with gpu_lock.LOCK.hold("หน้าเว็บ", f"{appcore.model_label(p['model'])} {p['count']} รูป",
+                                    cancel_event=job["cancel"],
+                                    on_wait=lambda info: self._set(job, waiting=info["who"])):
+                self._set(job, waiting="", started=time.time())
+                self._generate(job)
+        except (generate.GenerationCancelled, gpu_lock.WaitCancelled):
             status = "cancelled"
         except Exception as e:  # noqa: BLE001 — งานเดียวพังต้องไม่ล้มคิว
             print(f"[งาน {job['id']}] {type(e).__name__}: {e}", file=sys.stderr, flush=True)
             status, error = "error", (str(e).strip() or type(e).__name__)[:400]
-        with self.cond:
-            job.update(status=status, error=error)
+        self._set(job, status=status, error=error, waiting="")
+
+    def _generate(self, job):
+        """เจนทีละรูป (โมเดลค้างใน sd-server) รูปที่เสร็จแล้วโผล่ในแกลเลอรีทันที."""
+        p = self._translate(job)
+        stamp = time.strftime("%Y%m%d_%H%M%S") + "_" + secrets.token_hex(3)
+        for i in range(p["count"]):
+            if job["cancel"].is_set():
+                raise generate.GenerationCancelled()
+            img, seed = generate.txt2img(
+                p["prompt"], steps=p["steps"], guidance=p["cfg"], size=int(p["size"]),
+                seed=None if p["seed"] is None else p["seed"] + i, negative=p["negative"],
+                model=p["model"], ratio=p["ratio"], lora=p["lora"] or None,
+                lora_strength=p["lora_strength"], cancel_event=job["cancel"],
+                engine=self.engine, server=True)
+            name = f"web_{stamp}_{i + 1}.png"
+            self._save(img, name, appcore.gen_params(dict(p, mode=appcore.MODE_TXT, source="web"), seed))
+            with self.cond:
+                job["images"].append(name)
 
     def _save(self, img, name, params):
         try:
@@ -364,7 +398,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "ต้องใส่รหัสผ่านก่อน"}, 401)
         if self.path == "/api/generate":
             try:
-                return self._json({"id": self.server.jobs.add(parse_job(body))})
+                return self._json({"id": self.server.jobs.add(parse_job(body), self.client_address[0])})
             except ValueError as e:
                 return self._json({"error": str(e)}, 400)
         if self.path == "/api/cancel":
@@ -438,12 +472,13 @@ def main(argv=None):
     if s["npu_translate"]:  # ตามที่ติ๊กไว้ในแอป — ไม่มี NPU ถอยไป llama-server เอง
         os.environ.setdefault(local_llm.LLM_BACKEND_ENV, "auto")
     out_dir = str(cfg.get("out_dir") or "").strip() or os.path.join(appcore.load_out_dir(), "web")
-    jobs = Jobs(os.path.abspath(out_dir), s["engine"])
+    jobs = Jobs(os.path.abspath(out_dir), s["engine"], toast if cfg.get("notify", True) else None)
     try:
         srv = WebServer(("0.0.0.0" if a.lan else "127.0.0.1", a.port), cfg, jobs)
     except OSError as e:
         sys.exit(f"เปิดพอร์ต {a.port} ไม่ได้ (เปิดซ้อนอยู่หรือเปล่า?): {e}")
     jobs.start()
+    gpu_lock.LOCK.watch(sd_server.SERVER.stop, local_llm.LLM.stop)
     keep = _stop_engine_on_close()  # noqa: F841
     print("GenJab Web พร้อมใช้ — ปิดหน้าต่างนี้ = ปิดเซิร์ฟเวอร์")
     print(f"  เครื่องนี้:   http://localhost:{a.port}")

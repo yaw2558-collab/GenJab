@@ -1,4 +1,5 @@
 """เจนจ๊าบ GenJab — หน้าต่างโปรแกรมเจนรูปจากข้อความ (รันบนเครื่อง)."""
+import functools
 import os
 import tempfile
 import threading
@@ -32,6 +33,7 @@ from generate import (DEFAULT_ENGINE, FACE_IMG2IMG_MAX_STRENGTH, EDIT_MAX_REFS, 
 from mask_editor import MaskEditor, mask_coverage
 from sysmon import SysMon
 import comfy_client
+import gpu_lock
 import audio_gen
 import local_llm
 import meshy_gen
@@ -41,6 +43,26 @@ import sd_server
 
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
+
+
+def gpu_job(fn):
+    """งานเธรดแยกที่ใช้การ์ดจอ — รอคิวร่วมกับหน้าเว็บ/MCP ก่อน (โชว์ใน status, กดยกเลิกได้)."""
+    @functools.wraps(fn)
+    def run(self, *args, **kw):
+        waited = []
+
+        def on_wait(info):
+            waited.append(1)
+            self.after(0, self._gpu_waiting, info)
+        try:
+            with gpu_lock.LOCK.hold("แอปบนเครื่อง", cancel_event=getattr(self, "cancel_event", None),
+                                    on_wait=on_wait):
+                if waited:
+                    self.after(0, self._gpu_ready)
+                return fn(self, *args, **kw)
+        except gpu_lock.WaitCancelled:
+            self.after(0, self.show_cancelled)
+    return run
 
 
 def plan_label(plan):
@@ -412,6 +434,10 @@ class App(ctk.CTk):
         self.status = ctk.CTkLabel(side, text="พร้อม — เลือกโมเดลแล้วกดเจนรูป", font=BODY_FONT,
                                    wraplength=268, justify="left")
         self.status.pack(anchor="w", padx=16, pady=(0, 10))
+        self.other_note = ctk.CTkLabel(side, text="", font=BODY_FONT, text_color=ACCENT,
+                                       wraplength=268, justify="left")
+        gpu_lock.LOCK.watch(sd_server.SERVER.stop, local_llm.LLM.stop)
+        self.after(1000, self.tick_gpu_queue)
 
         ctk.CTkLabel(setup, text="การใช้งานเครื่อง", font=HEAD_FONT).pack(anchor="w", padx=16)
         self.mon = SysMon()
@@ -656,6 +682,25 @@ class App(ctk.CTk):
         bar, val = self.meters[key]
         bar.set(max(0.0, min(1.0, (pct or 0) / 100)))
         val.configure(text=text)
+
+    def tick_gpu_queue(self):
+        """ป้ายใต้ status: หน้าเว็บ/MCP กำลังเจนอยู่ — หายเองเมื่อการ์ดจอว่าง."""
+        busy = gpu_lock.LOCK.busy
+        text = f"● {busy['who']}กำลังเจน {busy['detail']}".strip() if busy else ""
+        if text != self.other_note.cget("text"):
+            self.other_note.configure(text=text)
+            if text:
+                self.other_note.pack(anchor="w", padx=16, pady=(0, 10), after=self.status)
+            else:
+                self.other_note.pack_forget()
+        self.after(1000, self.tick_gpu_queue)
+
+    def _gpu_waiting(self, info):
+        self._status_before_wait = self.status.cget("text")
+        self.status.configure(text=f"รอคิว — {info['who']}กำลังเจนอยู่ เสร็จแล้วเริ่มให้เอง")
+
+    def _gpu_ready(self):
+        self.status.configure(text=self._status_before_wait)
 
     def tick_mon(self):
         try:
@@ -1094,6 +1139,7 @@ class App(ctk.CTk):
     def _seg_progress(self, i, n):
         self.status.configure(text=f"กำลังเจนท่อน {i}/{n}...")
 
+    @gpu_job
     def work_animate(self, init_path, prompt, steps, seed, size, frames, fps, cfg,
                      negative, model, target_secs=1, cancel_event=None, engine=None):
         path = None
@@ -1185,6 +1231,7 @@ class App(ctk.CTk):
     def _restyle_progress(self, i, n):
         self.status.configure(text=f"กำลัง restyle เฟรม {i}/{n}...")
 
+    @gpu_job
     def work_restyle(self, src, prompt, steps, seed, size, fps, strength, cfg,
                      negative, model, cancel_event=None):
         path = None
@@ -1226,6 +1273,7 @@ class App(ctk.CTk):
         self.status.configure(text="กำลังยกเลิก...")
 
 
+    @gpu_job
     def work_translate(self, prompt, negative):
         """แปลไทย→อังกฤษ (เธรดแยก) แล้วส่งผลกลับเธรด Tk."""
         try:
@@ -1290,6 +1338,7 @@ class App(ctk.CTk):
         threading.Thread(target=self.work_music, args=(video, desc, self.cancel_event),
                          daemon=True).start()
 
+    @gpu_job
     def work_music(self, video, desc, cancel_event=None):
         try:
             prompt = local_llm.translate(desc) if has_thai(desc) else desc
@@ -1411,6 +1460,7 @@ class App(ctk.CTk):
         self._gen_done()
 
 
+    @gpu_job
     def work_video(self, prompt, steps, seed, width, height, frames, fps, cfg, negative, model,
                    count=1, cancel_event=None, engine=None):
         try:
@@ -1452,6 +1502,7 @@ class App(ctk.CTk):
         self._gen_done()
         self.progress.stop()
 
+    @gpu_job
     def work_img2img(self, init_path, prompt, steps, seed, size, strength, cfg, negative, model,
                      count=1, lora=None, lora_strength=1.0, face_ref=None,
                      face_strength=0.6, cancel_event=None, mask=None, meta=None, engine=None,
@@ -1490,6 +1541,7 @@ class App(ctk.CTk):
         except Exception as e:  # noqa: BLE001
             self.after(0, self.show_error, str(e))
 
+    @gpu_job
     def work_edit(self, init_path, prompt, refs, mask, steps, seed, size, cfg, negative, model,
                   count=1, cancel_event=None, meta=None, engine=None):
         """แก้รูปตามคำสั่ง (เธรดแยก)."""
@@ -1514,6 +1566,7 @@ class App(ctk.CTk):
         except Exception as e:  # noqa: BLE001
             self.after(0, self.show_error, str(e))
 
+    @gpu_job
     def work_comfy_img2img(self, init_path, prompt, strength, steps, seed, size, cfg,
                            negative, model, count=1, lora=None, lora_strength=1.0,
                            mask=None, cancel_event=None, meta=None):
@@ -1541,6 +1594,7 @@ class App(ctk.CTk):
         except Exception as e:  # noqa: BLE001
             self.after(0, self.show_error, str(e))
 
+    @gpu_job
     def work_comfy(self, prompt, steps, seed, size, cfg, negative, model, count=1,
                    ratio="1:1", lora=None, lora_strength=1.0, cancel_event=None, meta=None):
         """เจนผ่าน ComfyUI server ทีละรูป (server คิวเร็ว) — ปลายทางโชว์ผลเดียวกับ work()."""
@@ -1568,6 +1622,7 @@ class App(ctk.CTk):
         except Exception as e:  # noqa: BLE001
             self.after(0, self.show_error, str(e))
 
+    @gpu_job
     def work(self, prompt, steps, seed, size, cfg, negative, model, count=1, ratio="1:1",
              lora=None, lora_strength=1.0, cancel_event=None, meta=None, engine=None, control=None,
              hires=None):
@@ -1873,6 +1928,7 @@ class App(ctk.CTk):
                          kwargs={"engine": engine},
                          daemon=True).start()
 
+    @gpu_job
     def work_upscale(self, src, cancel_event=None, upscaler=None, engine=None):
         try:
             img = upscale(src, upscaler=upscaler, cancel_event=cancel_event, engine=engine)
@@ -2023,6 +2079,7 @@ class App(ctk.CTk):
         threading.Thread(target=self.work_transcribe, args=(src, self.cancel_event),
                          daemon=True).start()
 
+    @gpu_job
     def work_transcribe(self, src, cancel_event=None):
         try:
             d = audio_gen.transcribe(src, cancel_event=cancel_event)

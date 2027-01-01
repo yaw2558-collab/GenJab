@@ -6,18 +6,19 @@
 """
 import os
 import re
-import threading
 import time
 
 from mcp.server.mcpserver import MCPServer
 
 import generate
+import gpu_lock
+import local_llm
+import sd_server
 from appcore import gen_params, model_ready, save_png
 from model_catalog import CATALOG, EDIT_MODELS, MODEL_DEFAULTS, MODEL_DEFAULTS_FALLBACK, MODEL_SIZES, VIDEO_MODELS
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 OUT_DIR = os.path.join(ROOT, "out", "mcp")
-_GPU = threading.Lock()  # sd-cli/sd-server ใช้การ์ดเต็มใบ — ห้ามรันซ้อน
 
 mcp = MCPServer("genjab")
 
@@ -126,7 +127,7 @@ def generate_image(
     lora = _lora(lora, model)
     steps, cfg, size = _defaults(model, steps, cfg, size)
     path = _out_path(output, "gen")
-    with _GPU:
+    with gpu_lock.LOCK.hold("AI (MCP)"):
         if _is_comfy(model):
             if hires:
                 raise ValueError("โมเดล ComfyUI ใช้ hires ไม่ได้")
@@ -170,7 +171,7 @@ def transform_image(
     lora = _lora(lora, model)
     steps, cfg, size = _defaults(model, steps, cfg, size)
     path = _out_path(output, "img2img")
-    with _GPU:
+    with gpu_lock.LOCK.hold("AI (MCP)"):
         fn = generate.comfy_img2img if _is_comfy(model) else generate.img2img
         kw = {"ckpt": model} if _is_comfy(model) else {"model": model, "server": not mask_path}
         img, used_seed = fn(
@@ -208,7 +209,7 @@ def edit_image(
         raise ValueError(f"{model} แก้รูปตามคำสั่งไม่ได้ (ใช้ได้: {', '.join(EDIT_MODELS)})")
     steps, cfg, size = _defaults(model, steps, cfg, size)
     path = _out_path(output, "edit")
-    with _GPU:
+    with gpu_lock.LOCK.hold("AI (MCP)"):
         img, used_seed = generate.edit_image(
             src, instruction, refs=refs, mask=mask_path, steps=steps, guidance=cfg,
             size=size, seed=seed, model=model)
@@ -227,7 +228,7 @@ def upscale_image(image: str, upscaler: str = "", repeats: int = 1, output: str 
     """ขยายรูปด้วย ESRGAN (x4 ต่อรอบ, repeats 1..4) — upscaler ว่าง = ตัวแรกที่เจอ."""
     src = _src(image)
     path = _out_path(output or os.path.splitext(os.path.basename(src))[0] + "_up.png", "up")
-    with _GPU:
+    with gpu_lock.LOCK.hold("AI (MCP)"):
         img = generate.upscale(src, upscaler=upscaler or None, repeats=repeats)
     img.save(path)
     return {"path": path, "width": img.width, "height": img.height}
@@ -239,7 +240,7 @@ def remove_background(image: str, output: str = "") -> dict:
     import bg_remove
     src = _src(image)
     path = _out_path(output or os.path.splitext(os.path.basename(src))[0] + "_nobg.png", "nobg")
-    with _GPU:
+    with gpu_lock.LOCK.hold("AI (MCP)"):
         img = bg_remove.remove_bg(src)
     img.save(path)
     return {"path": path, "width": img.width, "height": img.height}
@@ -247,4 +248,5 @@ def remove_background(image: str, output: str = "") -> dict:
 
 if __name__ == "__main__":
     os.chdir(ROOT)  # generate.py หา models/ แบบ relative
+    gpu_lock.LOCK.watch(sd_server.SERVER.stop, local_llm.LLM.stop)
     mcp.run()
