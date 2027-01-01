@@ -3,6 +3,7 @@
 import argparse
 import comfy_client
 import ctypes
+import functools
 import glob
 import json
 import math
@@ -790,8 +791,8 @@ class _VkProps2(ctypes.Structure):  # properties จริง 824 ไบต์ �
     _fields_ = [("sType", ctypes.c_uint32), ("pNext", ctypes.c_void_p), ("props", ctypes.c_uint64 * 256)]
 
 
-def _vulkan_pci_order():
-    """[(domain, bus, device)] ของการ์ดเรียงตามที่ Vulkan แจก (ลำดับเดียวกับ vulkanN) — ถามไม่ได้คืน []."""
+def _vulkan_cards():
+    """[((domain, bus, device), ชื่อการ์ด)] เรียงตามที่ Vulkan แจก (ลำดับเดียวกับ vulkanN) — ถามไม่ได้คืน []."""
     if os.name != "nt":
         return []
     vk = ctypes.WinDLL("vulkan-1.dll")
@@ -812,10 +813,18 @@ def _vulkan_pci_order():
             pci = _VkPciInfo(sType=1000212000)
             props = _VkProps2(sType=1000059001, pNext=ctypes.addressof(pci))
             vk.vkGetPhysicalDeviceProperties2(ctypes.c_void_p(d), ctypes.byref(props))
-            out.append((pci.domain, pci.bus, pci.device))
+            # VkPhysicalDeviceProperties: uint32 5 ตัว แล้ว deviceName[256]
+            name = ctypes.string_at(ctypes.addressof(props) + _VkProps2.props.offset + 20, 256)
+            out.append(((pci.domain, pci.bus, pci.device),
+                        name.split(b"\0")[0].decode("utf-8", "replace")))
         return out
     finally:
         vk.vkDestroyInstance(inst, None)
+
+
+def _vulkan_pci_order():
+    """[(domain, bus, device)] ของการ์ดเรียงตามที่ Vulkan แจก — ถามไม่ได้คืน []."""
+    return [pci for pci, _ in _vulkan_cards()]
 
 
 def _rocm_card_order(cli):
@@ -962,15 +971,34 @@ GPU_DUAL_BACKEND = "diffusion=vulkan0,te=vulkan1"
 GPU_SECOND_BACKEND = "vulkan1"
 
 
+@functools.lru_cache(maxsize=None)
+def gpu_card_names():
+    """ชื่อการ์ดใบที่ 1, 2, ... ไว้โชว์ในเมนู — รุ่นซ้ำเติมเลขใบให้แยกออก, ถามไม่ได้คืน ().
+
+    จำผลไว้ตลอดที่เปิดแอป: ป้ายเมนูต้องไม่เปลี่ยนกลางทาง (gpu_id แปลงป้ายกลับเป็นโหมด)."""
+    try:
+        cards = dict(_vulkan_cards())
+    except (OSError, ValueError, AttributeError):
+        return ()
+    names = [re.sub(r"\((?:TM|R)\)", "", n, flags=re.I).strip() for n in cards.values()]
+    return tuple(f"{n} (ใบที่ {i})" if n and names.count(n) > 1 else n
+                 for i, n in enumerate(names, 1))
+
+
 def gpu_label(mode):
-    """ป้ายปุ่มของโหมดการ์ด — โหมดผิดคืนป้ายของ auto."""
+    """ป้ายปุ่มของโหมดการ์ด (ใบเดียวใช้ชื่อการ์ด ถ้ารู้) — โหมดผิดคืนป้ายของ auto."""
+    i = {"single": 0, "second": 1}.get(mode)
+    if i is not None:
+        name = (gpu_card_names()[i:i + 1] or ("",))[0]
+        if name:
+            return name
     return GPU_MODE_LABELS.get(mode, GPU_MODE_LABELS["auto"])
 
 
 def gpu_id(label):
     """id โหมดการ์ดจากป้ายปุ่ม — ป้ายผิดคืน auto."""
-    for k, v in GPU_MODE_LABELS.items():
-        if v == label:
+    for k in GPU_MODES:
+        if gpu_label(k) == label:
             return k
     return "auto"
 

@@ -3231,6 +3231,30 @@ def test_gpu_mode_helpers():
     for m in generate.GPU_MODES:
         assert generate.gpu_id(generate.gpu_label(m)) == m
     assert generate.gpu_id("nope") == "auto"
+    # ป้ายใบเดียว = ชื่อการ์ดตามลำดับ Vulkan; รุ่นซ้ำมีเลขใบ; ไม่รู้ชื่อใช้ "ใบที่ N"
+    real_cards = generate._vulkan_cards
+    one, two = generate.GPU_MODE_LABELS["single"], generate.GPU_MODE_LABELS["second"]
+    igpu, egpu = ((0, 196, 0), "AMD Radeon(TM) 8060S Graphics"), ((0, 71, 0), "AMD Radeon RX 7700 XT")
+
+    def _no_vulkan():
+        raise OSError("no vulkan-1.dll")
+    try:
+        for cards, want in (
+                (lambda: [igpu, egpu], ("AMD Radeon 8060S Graphics", "AMD Radeon RX 7700 XT")),
+                (lambda: [egpu, igpu], ("AMD Radeon RX 7700 XT", "AMD Radeon 8060S Graphics")),
+                (lambda: [((0, 6, 0), "RX"), ((0, 12, 0), "RX")], ("RX (ใบที่ 1)", "RX (ใบที่ 2)")),
+                (lambda: [egpu, egpu], ("AMD Radeon RX 7700 XT", two)),  # ใบเดียวกันโผล่ซ้ำ
+                (lambda: [((0, 6, 0), ""), egpu], (one, "AMD Radeon RX 7700 XT")),
+                (lambda: [], (one, two)),
+                (_no_vulkan, (one, two))):
+            generate._vulkan_cards = cards
+            generate.gpu_card_names.cache_clear()
+            assert (generate.gpu_label("single"), generate.gpu_label("second")) == want
+            for m in generate.GPU_MODES:
+                assert generate.gpu_id(generate.gpu_label(m)) == m
+    finally:
+        generate._vulkan_cards = real_cards
+        generate.gpu_card_names.cache_clear()
     old = os.environ.get("GENJAB_BACKEND")
     try:
         assert generate.apply_gpu_mode("dual") == "dual"
