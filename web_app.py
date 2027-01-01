@@ -24,7 +24,9 @@ from urllib.parse import parse_qs, urlsplit
 
 import appcore
 import generate
+import local_llm
 import sd_server
+from cloud_translate import has_thai
 from model_catalog import CATALOG, MODEL_DEFAULTS, MODEL_DEFAULTS_FALLBACK, MODEL_SIZES, VIDEO_MODELS
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -97,6 +99,9 @@ def parse_job(d):
         raise ValueError("ยังไม่ได้ใส่ prompt")
     if max(len(prompt), len(negative)) > MAX_PROMPT:
         raise ValueError(f"prompt ยาวเกิน {MAX_PROMPT} ตัวอักษร")
+    if has_thai(prompt + negative) and not local_llm.available():
+        raise ValueError("เครื่องนี้ยังแปลไทยไม่ได้ ใช้ภาษาอังกฤษแทน — "
+                         + (local_llm.missing_hint() or "ตัวแปลบน NPU ไม่พร้อม"))
     model = d.get("model")
     if not isinstance(model, str) or model not in image_models():
         raise ValueError("ไม่พบโมเดลนี้ในเครื่อง")
@@ -143,7 +148,7 @@ class Jobs:
                 raise ValueError("คิวเต็มแล้ว รอสักครู่")
             jid = secrets.token_hex(6)
             self.jobs[jid] = {"id": jid, "status": "queued", "params": params, "images": [],
-                              "error": "", "started": None, "cancel": threading.Event()}
+                              "error": "", "started": None, "translating": False, "cancel": threading.Event()}
             done = [k for k, j in self.jobs.items() if j["status"] not in ("queued", "running")]
             for k in done[:max(0, len(self.jobs) - KEEP_JOBS)]:
                 del self.jobs[k]
@@ -158,11 +163,15 @@ class Jobs:
             j["cancel"].set()
             if j["status"] == "queued":
                 j["status"] = "cancelled"
-            return True
+            translating = j["translating"]
+        if translating:
+            local_llm.LLM.stop()  # ตัวแปลไม่รับ cancel_event — ปิดเพื่อเลิกรอทันที
+        return True
 
     def snapshot(self):
         with self.cond:
             return [{"id": j["id"], "status": j["status"], "prompt": j["params"]["prompt"],
+                     "translating": j["translating"],
                      "model": appcore.model_label(j["params"]["model"]), "count": j["params"]["count"],
                      "images": list(j["images"]), "error": j["error"],
                      "elapsed": int(time.time() - j["started"]) if j["status"] == "running" else None}
@@ -179,11 +188,32 @@ class Jobs:
                 job.update(status="running", started=time.time())
             self.run(job)
 
+    def _translate(self, job):
+        """แปล prompt/negative ไทย→อังกฤษในเครื่อง คืนค่าชุดใหม่ (ต้นฉบับไทยอยู่ใน prompt_th)."""
+        p = job["params"]
+        if not has_thai(p["prompt"] + p["negative"]):
+            return p
+        with self.cond:
+            job["translating"] = True
+        try:
+            out = dict(p, prompt=local_llm.translate(p["prompt"]), negative=local_llm.translate(p["negative"]))
+        except Exception as e:  # noqa: BLE001
+            if job["cancel"].is_set():
+                raise generate.GenerationCancelled() from e
+            raise RuntimeError(f"แปลไทยไม่สำเร็จ: {e}") from e
+        finally:
+            with self.cond:
+                job["translating"] = False
+        for k in ("prompt", "negative"):
+            if out[k] != p[k]:
+                out[k + "_th"] = p[k]
+        return out
+
     def run(self, job):
         """เจนทีละรูป (โมเดลค้างใน sd-server) รูปที่เสร็จแล้วโผล่ในแกลเลอรีทันที."""
         status, error = "done", ""
         try:
-            p = job["params"]
+            p = self._translate(job)
             stamp = time.strftime("%Y%m%d_%H%M%S") + "_" + secrets.token_hex(3)
             for i in range(p["count"]):
                 if job["cancel"].is_set():
@@ -241,7 +271,7 @@ def options():
     models = [{"id": m, "label": CATALOG[m]["label"], "sizes": [str(x) for x in MODEL_SIZES.get(m, [])],
                "defaults": MODEL_DEFAULTS.get(m, MODEL_DEFAULTS_FALLBACK)} for m in image_models()]
     return {"models": models, "ratios": list(generate.RATIOS), "max_count": MAX_COUNT,
-            "max_steps": appcore.STEPS_MAX,
+            "max_steps": appcore.STEPS_MAX, "translate": local_llm.available(),
             "defaults": {k: s[k] for k in ("model", "size", "ratio", "lora", "lora_strength", "steps", "cfg")}}
 
 
@@ -379,7 +409,7 @@ def lan_ip():
 
 
 def _stop_engine_on_close():
-    """ปิดหน้าต่าง console ด้วยปุ่ม X ไม่ผ่าน atexit — ปิด sd-server เองไม่ให้ค้างกิน VRAM."""
+    """ปิดหน้าต่าง console ด้วยปุ่ม X ไม่ผ่าน atexit — ปิด sd-server/llama-server เองไม่ให้ค้างกิน VRAM."""
     if os.name != "nt":
         return None
     import ctypes
@@ -388,6 +418,7 @@ def _stop_engine_on_close():
     def on_event(ev):
         if ev in (2, 5, 6):  # close / logoff / shutdown
             sd_server.SERVER.stop()
+            local_llm.LLM.stop()
         return 0
     cb = kind(on_event)
     ctypes.windll.kernel32.SetConsoleCtrlHandler(cb, 1)
@@ -404,6 +435,8 @@ def main(argv=None):
     s = appcore.normalize_settings(appcore.load_settings())
     if s["gpu"]:
         generate.apply_gpu_mode(s["gpu"])
+    if s["npu_translate"]:  # ตามที่ติ๊กไว้ในแอป — ไม่มี NPU ถอยไป llama-server เอง
+        os.environ.setdefault(local_llm.LLM_BACKEND_ENV, "auto")
     out_dir = str(cfg.get("out_dir") or "").strip() or os.path.join(appcore.load_out_dir(), "web")
     jobs = Jobs(os.path.abspath(out_dir), s["engine"])
     try:
@@ -425,6 +458,7 @@ def main(argv=None):
     finally:
         srv.server_close()
         sd_server.SERVER.stop()
+        local_llm.LLM.stop()
 
 
 if __name__ == "__main__":

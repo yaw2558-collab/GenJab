@@ -11,6 +11,7 @@ from PIL import Image
 
 import appcore
 import generate
+import local_llm
 import web_app as w
 
 MODEL = "anima-icebergmix-turbo"
@@ -25,10 +26,13 @@ class WebTest(unittest.TestCase):
                 (w, "FALLBACK_DIR", os.path.join(self.tmp.name, "fallback")), (w, "LOGIN_DELAY", 0),
                 (appcore, "model_ready", lambda m: m != "sdxl-base"),
                 (generate, "txt2img", self.fake), (generate, "list_loras", lambda: {"good": "g", "bad": "b"}),
-                (generate, "lora_compatible", lambda lo, m: lo != "bad")):
+                (generate, "lora_compatible", lambda lo, m: lo != "bad"),
+                (local_llm, "available", lambda: True), (local_llm, "translate", self.fake_translate),
+                (local_llm.LLM, "stop", lambda: self.llm_stopped.set())):
             self.addCleanup(setattr, obj, name, getattr(obj, name))
             setattr(obj, name, val)
         self.calls, self.hold, self.boom = [], None, None
+        self.llm_stopped, self.tr_hold = threading.Event(), False
         self.cfg = {"password": "รหัสลับ1", "secret": "s" * 64}
         self.jobs = w.Jobs(self.out, "amuse")
         self.srv = w.WebServer(("127.0.0.1", 0), self.cfg, self.jobs)
@@ -46,6 +50,12 @@ class WebTest(unittest.TestCase):
             if cancel_event.wait(0.01):
                 raise generate.GenerationCancelled()
         return Image.new("RGB", (64, 32), "blue"), 7 if seed is None else seed
+
+    def fake_translate(self, text):
+        if self.tr_hold:
+            self.assertTrue(self.llm_stopped.wait(5))
+            raise OSError("llama-server ปิดไปแล้ว")
+        return {"แมวส้ม": "an orange cat", "เบลอ": "blurry"}.get(text, text)
 
     def req(self, method, path, body=None, auth=True, ctype="application/json"):
         c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port, timeout=10)
@@ -96,6 +106,34 @@ class WebTest(unittest.TestCase):
         self.assertTrue(self.req("GET", "/thumb/" + names[0])[1].startswith(b"\xff\xd8"))
         m = self.req("GET", "/meta/" + names[1])[1]
         self.assertEqual((m["prompt"], m["seed"], m["model"]), ("a cat", "6", MODEL))
+
+    def test_thai_prompt(self):
+        n = self.wait(self.gen(prompt="แมวส้ม", negative="เบลอ", count=2)[1]["id"], "done")["images"][0]
+        self.assertEqual([(c[0], c[2]["negative"]) for c in self.calls], [("an orange cat", "blurry")] * 2)
+        m = self.req("GET", "/meta/" + n)[1]
+        self.assertEqual((m["prompt"], m["prompt_th"], m["negative_th"]), ("an orange cat", "แมวส้ม", "เบลอ"))
+        n = self.wait(self.gen()[1]["id"], "done")["images"][0]
+        self.assertNotIn("prompt_th", self.req("GET", "/meta/" + n)[1])
+        self.assertTrue(self.req("GET", "/api/options")[1]["translate"])
+
+    def test_thai_translation_problems(self):
+        def boom(text):
+            raise RuntimeError("แปลพัง")
+        local_llm.translate = boom
+        self.assertIn("แปลพัง", self.wait(self.gen(prompt="แมวส้ม")[1]["id"], "error")["error"])
+        local_llm.translate = self.fake_translate
+        self.tr_hold = True  # ยกเลิกระหว่างแปล = เลิกทันที ไม่ขึ้นเป็น error
+        jid = self.gen(prompt="แมวส้ม")[1]["id"]
+        end = time.time() + 5
+        while not self.req("GET", "/api/state")[1]["jobs"][0]["translating"] and time.time() < end:
+            time.sleep(0.01)
+        self.req("POST", "/api/cancel", {"id": jid})
+        self.assertFalse(self.wait(jid, "cancelled")["translating"])
+        local_llm.available = lambda: False
+        code, d = self.gen(prompt="แมวส้ม")
+        self.assertEqual(code, 400)
+        self.assertIn("แปลไทยไม่ได้", d["error"])
+        self.assertEqual(self.gen()[0], 200)  # อังกฤษยังใช้ได้
 
     def test_bad_requests(self):
         for kw in ({"prompt": " "}, {"prompt": "x" * 5000}, {"model": "sdxl-base"}, {"model": "wan22-5b"},

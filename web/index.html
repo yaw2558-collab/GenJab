@@ -46,7 +46,7 @@ dialog p{max-height:5.5em;overflow:auto;overflow-wrap:anywhere;font-size:14px;co
 <div id="app" hidden>
   <form id="form" class="panel">
     <h1>GenJab</h1>
-    <label>Prompt (ภาษาอังกฤษ)<textarea name="prompt" rows="4" maxlength="4000" required></textarea></label>
+    <label><span id="plabel">Prompt (ภาษาอังกฤษ)</span><textarea name="prompt" rows="4" maxlength="4000" required></textarea></label>
     <label>โมเดล<select name="model"></select></label>
     <div class="two">
       <label>LoRA<select name="lora"></select></label>
@@ -110,6 +110,7 @@ async function start(){
   $('#login').hidden=true;$('#app').hidden=false;
   fill(f.model,opt.models.map(m=>[m.id,m.label]));fill(f.ratio,opt.ratios.map(r=>[r,r]));
   fill(f.count,Array.from({length:opt.max_count},(_,i)=>[String(i+1),String(i+1)]),'1');f.steps.max=opt.max_steps;
+  if(opt.translate)$('#plabel').textContent='Prompt (ไทยหรืออังกฤษ)';
   if(!opt.models.length)fail(form,{status:1,message:'เครื่องนี้ยังไม่มีไฟล์โมเดลที่พร้อมใช้'});
   let saved=null;try{saved=JSON.parse(localStorage.getItem(KEY));}catch{}
   try{await setForm({...opt.defaults,...saved});}catch(e){fail(form,e);}
@@ -124,7 +125,7 @@ async function poll(){
     $('#queue').hidden=!list.length;
     $('#jobs').replaceChildren(...list.map(j=>{
       const row=el('div',null,'job'),t=el('div');t.append(el('p',j.prompt));
-      t.append(el('small',STATUS[j.status]+(j.status==='running'?` รูปที่ ${Math.min(j.images.length+1,j.count)}/${j.count} · ${j.elapsed} วิ`:` · ${j.count} รูป`)+' · '+j.model));
+      t.append(el('small',(j.translating?'กำลังแปลไทยเป็นอังกฤษ':STATUS[j.status])+(j.translating?'':j.status==='running'?` รูปที่ ${Math.min(j.images.length+1,j.count)}/${j.count} · ${j.elapsed} วิ`:` · ${j.count} รูป`)+' · '+j.model));
       if(j.error)t.append(el('p',j.error,'err'));row.append(t);
       if(j.status!=='error'){const b=el('button','ยกเลิก');b.type='button';b.onclick=async()=>{b.disabled=true;try{await api('/api/cancel',{id:j.id});}catch{}poll();};row.append(b);}
       return row;}));
@@ -141,7 +142,7 @@ async function open_(n){
   const v=$('#view');meta={};v.querySelector('img').src='/img/'+n;v.querySelector('p').textContent='';
   $('#save').href='/img/'+n;$('#save').download=n;v.dataset.name=n;$('#reuse').disabled=true;v.showModal();
   try{const m=await api('/meta/'+n);if(v.dataset.name!==n)return;meta=m;$('#reuse').disabled=!m.prompt;
-    v.querySelector('p').textContent=`${m.prompt||''} · ${m.model||''} · seed ${m.seed||''}`;}catch{}
+    v.querySelector('p').textContent=`${m.prompt_th?m.prompt_th+' → ':''}${m.prompt||''} · ${m.model||''} · seed ${m.seed||''}`;}catch{}
 }
 $('#close').onclick=()=>$('#view').close();
 $('#view').onclick=e=>{if(e.target===$('#view'))$('#view').close();};
