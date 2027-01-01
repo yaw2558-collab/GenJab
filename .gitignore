@@ -18,6 +18,7 @@ installer/*.zip
 cloud_out/
 cloud_settings.json
 dual_settings.json
+web_settings.json
 # sd-cli builds (auto-downloaded by check_updates.py)
 sdcli-*/
 update.log

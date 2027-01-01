@@ -56,3 +56,5 @@ jobs:
           python test_check_updates.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python test_mcp_server.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python test_web.py

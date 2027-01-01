@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b1a19">
+<title>GenJab</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#1b1a19;--panel:#262422;--field:#33302d;--line:#4a4541;--text:#f4efea;--dim:#b9b0a7;--accent:#D97A2B;--hover:#E8933F;--bad:#ff9a8a;color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 "Segoe UI",system-ui,"Noto Sans Thai",sans-serif}
+main{max-width:1200px;margin:auto;padding:16px 16px calc(24px + env(safe-area-inset-bottom))}
+h1{font-size:22px;margin:0 0 12px}h2{font-size:16px;margin:0 0 8px}
+label{display:block;font-size:14px;color:var(--dim)}
+input,select,textarea{width:100%;margin-top:4px;padding:10px;font:inherit;color:var(--text);background:var(--field);border:1px solid var(--line);border-radius:8px;min-height:44px}
+textarea{resize:vertical}
+button,.btn{font:inherit;min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--text);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+.go{background:var(--accent);border-color:var(--accent);color:#1b1208;font-weight:700;width:100%}.go:hover{background:var(--hover)}
+:focus-visible{outline:2px solid var(--hover);outline-offset:2px}
+button:disabled{opacity:.6}
+form{display:grid;gap:12px}.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}.two>*{min-width:0}
+.panel{background:var(--panel);border-radius:12px;padding:16px}
+.err{color:var(--bad);margin:0;overflow-wrap:anywhere}
+summary{cursor:pointer;min-height:32px;color:var(--dim)}details>div{margin-top:8px}
+#app{display:grid;gap:16px}#app>*{min-width:0}
+.job{display:flex;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}.job:first-child{border:0}
+.job>div{flex:1;min-width:0}.job p{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.job small{color:var(--dim)}.job .err{white-space:normal;font-size:14px}
+#gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+#gallery button{padding:0;border:0;overflow:hidden;aspect-ratio:1;background:var(--field)}#gallery img{width:100%;height:100%;object-fit:cover}
+dialog{background:var(--panel);color:var(--text);border:0;border-radius:12px;padding:12px;width:min(96vw,1100px);max-height:96vh}
+dialog::backdrop{background:#000c}dialog img{display:block;max-width:100%;max-height:68vh;margin:auto}
+dialog p{max-height:5.5em;overflow:auto;overflow-wrap:anywhere;font-size:14px;color:var(--dim)}.acts{display:flex;flex-wrap:wrap;gap:8px}
+#login{max-width:360px;margin:12vh auto}
+@media(min-width:860px){#app{grid-template-columns:380px 1fr;align-items:start}#form{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}}
+</style>
+</head>
+<body>
+<main>
+<form id="login" class="panel" hidden>
+  <h1>GenJab</h1>
+  <label>รหัสผ่าน<input id="pw" type="password" autocomplete="current-password" required></label>
+  <p class="err" role="alert" hidden></p>
+  <button class="go">เข้าใช้งาน</button>
+</form>
+<div id="app" hidden>
+  <form id="form" class="panel">
+    <h1>GenJab</h1>
+    <label>Prompt (ภาษาอังกฤษ)<textarea name="prompt" rows="4" maxlength="4000" required></textarea></label>
+    <label>โมเดล<select name="model"></select></label>
+    <div class="two">
+      <label>LoRA<select name="lora"></select></label>
+      <label>แรง LoRA<input name="lora_strength" type="number" min="0.1" max="2" step="0.05" inputmode="decimal"></label>
+      <label>ขนาด<select name="size"></select></label>
+      <label>สัดส่วน<select name="ratio"></select></label>
+    </div>
+    <label>จำนวนรูป<select name="count"></select></label>
+    <details><summary>ตั้งค่าเพิ่ม</summary><div class="two">
+      <label>Steps<input name="steps" type="number" min="1" step="1" inputmode="numeric"></label>
+      <label>CFG<input name="cfg" type="number" min="1" max="20" step="0.1" inputmode="decimal"></label>
+      <label style="grid-column:1/-1">Seed (ว่าง = สุ่ม)<input name="seed" type="number" min="0" step="1" inputmode="numeric"></label>
+      <label style="grid-column:1/-1">สิ่งที่ไม่อยากได้ (negative)<textarea name="negative" rows="2" maxlength="4000"></textarea></label>
+    </div></details>
+    <p class="err" role="alert" hidden></p>
+    <button class="go">เจนรูป</button>
+  </form>
+  <div>
+    <p id="offline" class="err" role="status" hidden>ติดต่อเครื่องที่บ้านไม่ได้ กำลังลองใหม่…</p>
+    <section id="queue" class="panel" style="margin-bottom:16px" hidden><h2>คิวงาน</h2><div id="jobs"></div></section>
+    <section><h2>รูปล่าสุด</h2><p id="empty" style="color:var(--dim)">ยังไม่มีรูป สั่งเจนรูปแรกได้เลย</p><div id="gallery"></div></section>
+  </div>
+</div>
+</main>
+<dialog id="view"><img alt=""><p></p><div class="acts">
+  <a class="btn" id="save">ดาวน์โหลด</a><button type="button" id="reuse">ใช้ค่ารูปนี้</button><button type="button" id="close">ปิด</button>
+</div></dialog>
+<script>
+const $=s=>document.querySelector(s), form=$('#form'), f=form.elements, KEY='genjab-form';
+const STATUS={queued:'รอคิว',running:'กำลังเจน',done:'เสร็จแล้ว',error:'ไม่สำเร็จ',cancelled:'ยกเลิกแล้ว'};
+let opt=null, timer=0, shown='', meta={};
+async function api(path,body){
+  const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+  const d=await r.json().catch(()=>({}));
+  if(r.status===401){showLogin();}
+  if(!r.ok){const e=new Error(d.error||'เกิดข้อผิดพลาด');e.status=r.status;throw e;}
+  return d;
+}
+const fail=(el,e)=>{const p=el.querySelector('.err');p.hidden=!e;p.textContent=e?(e.status?e.message:'ติดต่อเครื่องที่บ้านไม่ได้'):'';};
+function el(tag,text,cls){const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;}
+function fill(sel,items,val){sel.replaceChildren(...items.map(([v,t])=>new Option(t,v)));if(items.some(([v])=>v===String(val)))sel.value=val;}
+function showLogin(){clearTimeout(timer);$('#app').hidden=true;$('#login').hidden=false;$('#pw').focus();}
+async function setModel(v){
+  const m=opt.models.find(x=>x.id===v.model)||opt.models[0]; if(!m)return;
+  const d=m.defaults, same=m.id===v.model;
+  f.model.value=m.id;
+  fill(f.size,m.sizes.map(s=>[s,s]),m.sizes.includes(String(v.size))?v.size:d.size);
+  f.steps.value=same&&v.steps?v.steps:d.steps; f.cfg.value=same&&v.cfg?v.cfg:d.cfg;
+  const loras=await api('/api/loras?model='+encodeURIComponent(m.id));
+  if(f.model.value===m.id)fill(f.lora,[['','ไม่ใช้'],...loras.map(x=>[x,x])],v.lora||'');
+}
+async function setForm(v){
+  for(const k of['prompt','negative','ratio','lora_strength','count','seed'])if(v[k]!=null)f[k].value=v[k];
+  await setModel(v);
+}
+const values=()=>Object.fromEntries(new FormData(form));
+function remember(){try{localStorage.setItem(KEY,JSON.stringify(values()));}catch{}}
+async function start(){
+  try{opt=await api('/api/options');}
+  catch(e){if(e.status!==401){$('#app').hidden=false;$('#offline').hidden=false;timer=setTimeout(start,4000);}return;}
+  $('#login').hidden=true;$('#app').hidden=false;
+  fill(f.model,opt.models.map(m=>[m.id,m.label]));fill(f.ratio,opt.ratios.map(r=>[r,r]));
+  fill(f.count,Array.from({length:opt.max_count},(_,i)=>[String(i+1),String(i+1)]),'1');f.steps.max=opt.max_steps;
+  if(!opt.models.length)fail(form,{status:1,message:'เครื่องนี้ยังไม่มีไฟล์โมเดลที่พร้อมใช้'});
+  let saved=null;try{saved=JSON.parse(localStorage.getItem(KEY));}catch{}
+  try{await setForm({...opt.defaults,...saved});}catch(e){fail(form,e);}
+  poll();
+}
+async function poll(){
+  clearTimeout(timer);let busy=false;
+  try{
+    const s=await api('/api/state');$('#offline').hidden=true;
+    const live=s.jobs.filter(j=>j.status==='queued'||j.status==='running');busy=live.length>0;
+    const list=[...live.reverse(),...s.jobs.filter(j=>j.status==='error').slice(0,2)];
+    $('#queue').hidden=!list.length;
+    $('#jobs').replaceChildren(...list.map(j=>{
+      const row=el('div',null,'job'),t=el('div');t.append(el('p',j.prompt));
+      t.append(el('small',STATUS[j.status]+(j.status==='running'?` รูปที่ ${Math.min(j.images.length+1,j.count)}/${j.count} · ${j.elapsed} วิ`:` · ${j.count} รูป`)+' · '+j.model));
+      if(j.error)t.append(el('p',j.error,'err'));row.append(t);
+      if(j.status!=='error'){const b=el('button','ยกเลิก');b.type='button';b.onclick=async()=>{b.disabled=true;try{await api('/api/cancel',{id:j.id});}catch{}poll();};row.append(b);}
+      return row;}));
+    const sig=s.gallery.join();
+    if(sig!==shown){shown=sig;$('#empty').hidden=!!s.gallery.length;
+      const old=new Map([...$('#gallery').children].map(n=>[n.dataset.name,n]));
+      $('#gallery').replaceChildren(...s.gallery.map(n=>{
+        if(old.has(n))return old.get(n);
+        const b=el('button'),i=el('img');b.type='button';b.dataset.name=n;b.setAttribute('aria-label','เปิดรูป '+n);i.alt='';i.loading='lazy';i.src='/thumb/'+n;b.append(i);b.onclick=()=>open_(n);return b;}));}
+  }catch(e){if(e.status===401)return;$('#offline').hidden=false;}
+  clearTimeout(timer);timer=setTimeout(poll,busy?2000:document.hidden?30000:6000);
+}
+async function open_(n){
+  const v=$('#view');meta={};v.querySelector('img').src='/img/'+n;v.querySelector('p').textContent='';
+  $('#save').href='/img/'+n;$('#save').download=n;v.dataset.name=n;$('#reuse').disabled=true;v.showModal();
+  try{const m=await api('/meta/'+n);if(v.dataset.name!==n)return;meta=m;$('#reuse').disabled=!m.prompt;
+    v.querySelector('p').textContent=`${m.prompt||''} · ${m.model||''} · seed ${m.seed||''}`;}catch{}
+}
+$('#close').onclick=()=>$('#view').close();
+$('#view').onclick=e=>{if(e.target===$('#view'))$('#view').close();};
+$('#reuse').onclick=async()=>{$('#view').close();try{await setForm({...meta,count:'1'});remember();fail(form);}catch(e){fail(form,e);}form.scrollIntoView();};
+f.model.onchange=()=>setModel({model:f.model.value,size:f.size.value,lora:f.lora.value}).then(remember,e=>fail(form,e));
+form.onchange=remember;
+form.onsubmit=async e=>{e.preventDefault();const b=form.querySelector('.go');b.disabled=true;fail(form);remember();
+  try{await api('/api/generate',values());poll();$('#queue').hidden=false;if(innerWidth<860)$('#queue').scrollIntoView({block:'start'});}catch(x){fail(form,x);}b.disabled=false;};
+$('#login').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('.go');b.disabled=true;fail(e.target);
+  try{await api('/api/login',{password:$('#pw').value});$('#pw').value='';await start();}catch(x){fail($('#login'),x);}b.disabled=false;};
+document.onvisibilitychange=()=>{if(!document.hidden&&opt&&!$('#app').hidden)poll();};
+start();
+</script>
+</body>
+</html>
