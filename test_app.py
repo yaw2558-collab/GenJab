@@ -1367,7 +1367,7 @@ def test_video_results_keep_canvas_displayable():
             btn=W(), cancel_btn=W(), animate_btn=W(), restyle_btn=W(),
             upscale_btn=W(), music_btn=W(), slideshow_btn=W(), meshy_btn=W(),
             current_img="OLD", main_img="OLD", current_path=None,
-            current_video=None, cancel_event="EVT", _blank_img=None)
+            current_video=None, cancel_event="EVT", _blank_img=None, _show_star=lambda: None)
         ns._gen_done = types.MethodType(App._gen_done, ns)
         ns.show_canvas_text = types.MethodType(App.show_canvas_text, ns)
         return ns

@@ -33,6 +33,7 @@ from generate import (DEFAULT_ENGINE, FACE_IMG2IMG_MAX_STRENGTH, EDIT_MAX_REFS, 
 from mask_editor import MaskEditor, mask_coverage
 from sysmon import SysMon
 import comfy_client
+import gallery_index
 import gpu_lock
 import audio_gen
 import local_llm
@@ -63,6 +64,9 @@ def gpu_job(fn):
         except gpu_lock.WaitCancelled:
             self.after(0, self.show_cancelled)
     return run
+
+
+ALL_MODELS = "ทุกโมเดล"
 
 
 def plan_label(plan):
@@ -481,6 +485,9 @@ class App(ctk.CTk):
                                                font=BODY_FONT, width=170, dynamic_resizing=False)
         self.upscaler_menu.pack(side="right", padx=(6, 0))
         add(edit_row, "ใช้ค่ารูปนี้", 86, self.on_reuse_params)
+        self.star_btn = ctk.CTkButton(edit_row, text="☆", font=("Segoe UI", 16), width=32,
+                                      fg_color="transparent", command=self.on_star)
+        self.star_btn.pack(side="left", padx=(0, 4))
         self.img_name = ctk.CTkLabel(edit_row, text="—", font=HEAD_FONT)
         self.img_name.pack(side="left")
 
@@ -499,7 +506,34 @@ class App(ctk.CTk):
         self.canvas.grid(row=1, column=0, sticky="nsew")
         self.canvas.bind("<Configure>", self.on_canvas_resize)
 
-        ctk.CTkLabel(main, text="รูปที่เคยเจน", font=HEAD_FONT).grid(row=2, column=0, sticky="w", pady=(8, 4))
+        find_row = ctk.CTkFrame(main, fg_color="transparent")
+        find_row.grid(row=2, column=0, sticky="ew", pady=(8, 4))
+        ctk.CTkLabel(find_row, text="รูปที่เคยเจน", font=HEAD_FONT).pack(side="left")
+        self.older_btn = ctk.CTkButton(find_row, text="▶", font=BODY_FONT, width=28,
+                                       command=lambda: self.turn_gallery_page(1))
+        self.older_btn.pack(side="right", padx=(4, 0))
+        self.gallery_count = ctk.CTkLabel(find_row, text="", font=BODY_FONT)
+        self.gallery_count.pack(side="right", padx=(4, 0))
+        self.newer_btn = ctk.CTkButton(find_row, text="◀", font=BODY_FONT, width=28,
+                                       command=lambda: self.turn_gallery_page(-1))
+        self.newer_btn.pack(side="right", padx=(6, 0))
+        self.only_stars = ctk.CTkCheckBox(find_row, text="★ เท่านั้น", font=BODY_FONT, width=80,
+                                          checkbox_width=18, checkbox_height=18, command=self.refresh_gallery)
+        self.only_stars.pack(side="right", padx=(6, 0))
+        self._gallery_models = {ALL_MODELS: ""}
+        self.find_model = ctk.CTkOptionMenu(find_row, values=[ALL_MODELS], font=BODY_FONT, width=130,
+                                            dynamic_resizing=False, command=lambda _v: self.refresh_gallery())
+        self.find_model.pack(side="right", padx=(6, 0))
+        self.find_entry = ctk.CTkEntry(find_row, font=BODY_FONT, width=80,
+                                       placeholder_text="ค้นหา prompt / LoRA / seed")
+        self.find_entry.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        self.find_entry.bind("<KeyRelease>", self.on_find_key)
+        self.find_entry.bind("<Escape>", self.on_find_clear)
+        self._find_after = None
+        self._find_last = ""
+        self._gallery_page = 0
+        self._gallery_files = []
+        self._stars = set()
         self.gallery = ctk.CTkScrollableFrame(main, orientation="horizontal", height=110)
         self.gallery.grid(row=3, column=0, sticky="ew")
         self._gallery_pending = None
@@ -974,6 +1008,9 @@ class App(ctk.CTk):
         hires_note = " (โมเดล/โหมดนี้ใช้ hires-fix ไม่ได้ — ข้ามให้)" if meta["hires"] and not hires else ""
         meta["hires"] = bool(hires)  # PNG ฝังตามที่ใช้จริง
         meta["engine"] = engine  # PNG ฝัง engine ที่เจนจริง
+        th_prompt, en_prompt = getattr(self, "_last_translation", ("", ""))
+        if th_prompt and en_prompt == meta["prompt"]:
+            meta["prompt_th"] = th_prompt  # ค้นหาในแกลเลอรีด้วยคำไทยที่พิมพ์ไว้ได้
         self.cancel_event = threading.Event()
         self.cancel_btn.configure(state="normal")
         try:
@@ -1292,6 +1329,7 @@ class App(ctk.CTk):
         if en_negative:
             self.negative.delete("1.0", "end")
             self.negative.insert("1.0", en_negative)
+        self._last_translation = (th_prompt.strip(), en_prompt.strip())
         self.on_generate()
         st = self.status.cget("text")
         self.status.configure(text=f"แปลแล้ว: {th_prompt[:40]} → {en_prompt[:60]} · {st}")
@@ -1696,6 +1734,7 @@ class App(ctk.CTk):
         self.main_img = self._blank_img
         self.canvas.configure(image=self.main_img, text=text)
         self.img_name.configure(text=name)
+        self._show_star()
 
     def display(self, img, name):
         self.current_img = img
@@ -1710,11 +1749,13 @@ class App(ctk.CTk):
                                      size=ctk_image_size(img.size[0], img.size[1], cw, ch, scaling))
         self.canvas.configure(image=self.main_img, text="")
         self.img_name.configure(text=name)
+        self._show_star()
 
     def view_image(self, path):
         try:
-            self.display(flatten_alpha(Image.open(path)), os.path.basename(path))
-            self.current_path = path
+            img = flatten_alpha(Image.open(path))
+            self.current_path = path  # ก่อน display — ปุ่มดาวดูจากรูปนี้
+            self.display(img, os.path.basename(path))
         except Exception as e:  # noqa: BLE001
             self.status.configure(text=f"เปิดรูปไม่ได้: {e}")
 
@@ -1722,7 +1763,8 @@ class App(ctk.CTk):
         if not self.current_path or not os.path.isfile(self.current_path):
             self.status.configure(text="ไม่มีรูปให้ลบ")
             return
-        name = os.path.basename(self.current_path)
+        gone = self.current_path
+        name = os.path.basename(gone)
         if not messagebox.askyesno("ยืนยัน", f"ลบ {name} ไปถังขยะ?"):
             return
         try:
@@ -1732,10 +1774,12 @@ class App(ctk.CTk):
             return
         self.current_path = None
         self.status.configure(text=f"ลบ {name} แล้ว (กู้ได้จากถังขยะ)")
-        self.refresh_gallery()
-        files = self.recent_files()
+        # ไปรูปถัดไปในผลค้นหาเดิม (ไล่คัดรูปเก่าแล้วไม่เด้งกลับรูปใหม่สุด)
+        at = self._gallery_files.index(gone) if gone in self._gallery_files else 0
+        files = [p for p in self._gallery_files if p != gone and os.path.isfile(p)] or self.recent_files()
+        self.refresh_gallery(self._gallery_page)
         if files:
-            self.view_image(files[0])
+            self.view_image(files[min(at, len(files) - 1)])
         else:
             self.show_canvas_text("กด \"เจนรูป\" เพื่อเริ่มต้น", "—")
 
@@ -2112,20 +2156,77 @@ class App(ctk.CTk):
         except FileNotFoundError:
             return []
 
-    def refresh_gallery(self):
+    def refresh_gallery(self, page=0):
+        """ค้น+ย่อรูปใน worker ตามช่องค้นหา/ตัวกรองตอนนี้ — ไม่ระบุหน้า = กลับหน้าแรก (รูปใหม่สุด)."""
         self._gallery_token = getattr(self, "_gallery_token", 0) + 1
+        find = {"query": self.find_entry.get(), "model": self._gallery_models.get(self.find_model.get(), ""),
+                "starred": bool(self.only_stars.get())}
         threading.Thread(target=self._gallery_work,
-                         args=(self.out_dir, self._gallery_token), daemon=True).start()
+                         args=(self.out_dir, self._gallery_token, find, page), daemon=True).start()
 
-    def _gallery_work(self, out_dir, token):
+    def turn_gallery_page(self, step):
+        self.refresh_gallery(self._gallery_page + step)
+
+    def on_find_key(self, _event=None):
+        """รอหยุดพิมพ์ก่อนค่อยค้น — ปุ่มลูกศร/Shift ที่ข้อความไม่เปลี่ยนไม่ต้องค้นใหม่."""
+        text = self.find_entry.get()
+        if text == self._find_last:
+            return
+        self._find_last = text
+        if self._find_after is not None:
+            self.after_cancel(self._find_after)
+        self._find_after = self.after(300, self._find_now)
+
+    def _find_now(self):
+        self._find_after = None
+        self.refresh_gallery()
+
+    def on_find_clear(self, _event=None):
+        self.find_entry.delete(0, tk.END)
+        self.on_find_key()
+
+    def _starred(self, path):
+        """ดาวที่โหลดไว้เป็นของ out_dir — รูปจากโฟลเดอร์อื่น (ก่อนเปลี่ยนที่เก็บ) ไม่นับ."""
+        return os.path.dirname(path) == self.out_dir and os.path.basename(path) in self._stars
+
+    def _show_star(self):
+        on = bool(self.current_path) and self._starred(self.current_path)
+        self.star_btn.configure(text="★" if on else "☆",
+                                text_color="#FFC83C" if on else ("gray40", "gray70"))
+
+    def on_star(self):
+        """ติด/ถอดดาวรูปที่โชว์อยู่."""
+        path = self.current_path
+        if not path or not os.path.isfile(path):
+            self.status.configure(text="ไม่มีรูปให้ติดดาว")
+            return
+        if os.path.dirname(path) != self.out_dir:
+            self.status.configure(text="รูปนี้ไม่ได้อยู่ในที่เก็บรูปปัจจุบัน — เลือกรูปจากแกลเลอรีก่อน")
+            return
+        name, on = os.path.basename(path), not self._starred(path)
         try:
-            files = sorted((os.path.join(out_dir, f) for f in os.listdir(out_dir)
-                            if f.endswith(".png")),
-                           key=os.path.getmtime, reverse=True)[:GALLERY_LIMIT]
-        except OSError:
-            files = []
-        thumbs = load_gallery_thumbs(files)
-        self._gallery_pending = (thumbs, token)
+            gallery_index.set_star(path, on)
+        except (OSError, ValueError) as e:
+            self.status.configure(text=f"บันทึกดาวไม่ได้: {e}")
+            return
+        (self._stars.add if on else self._stars.discard)(name)
+        self._show_star()
+        self.status.configure(text=f"{'ติดดาว' if on else 'ถอดดาว'} {name} แล้ว")
+        self.refresh_gallery(self._gallery_page)
+
+    def _gallery_work(self, out_dir, token, find, page):
+        def stale():
+            return token != self._gallery_token
+        got = gallery_index.search(out_dir, cancelled=stale, **find)
+        if stale():
+            return
+        page, start, end = gallery_index.page_bounds(len(got["files"]), page, GALLERY_LIMIT)
+        thumbs = [(p, gallery_index.star_badge(t) if os.path.basename(p) in got["stars"] else t)
+                  for p, t in load_gallery_thumbs(got["files"][start:end])]
+        got.update(page=page, start=start, end=end, filtered=bool(find["query"].strip() or got["model"]
+                                                                  or find["starred"]))
+        if not stale():
+            self._gallery_pending = (thumbs, token, got)
 
     def _gallery_poll(self):
         pending = self._gallery_pending
@@ -2134,14 +2235,26 @@ class App(ctk.CTk):
             self._gallery_done(*pending)
         self.after(100, self._gallery_poll)
 
-    def _gallery_done(self, thumbs, token):
+    def _gallery_done(self, thumbs, token, got):
         if token != getattr(self, "_gallery_token", 0):
             return  # ผลจากรอบเก่า ทิ้งไป
+        self._gallery_files, self._gallery_page, self._stars = got["files"], got["page"], got["stars"]
+        self._gallery_models = {ALL_MODELS: "", **{m: m for m in got["models"]}}
+        self.find_model.configure(values=list(self._gallery_models))
+        self.find_model.set(got["model"] or ALL_MODELS)
+        n = len(got["files"])
+        self.gallery_count.configure(text=f"{got['start'] + 1}–{got['end']} / {n}" if n else "0 รูป")
+        self.newer_btn.configure(state="normal" if got["page"] else "disabled")
+        self.older_btn.configure(state="normal" if got["end"] < n else "disabled")
+        self._show_star()
+        if got["star_error"]:
+            self.status.configure(text=f"อ่านไฟล์ดาวไม่ได้: {got['star_error']}")
         for w in self.gallery.winfo_children():
             w.destroy()
         self.thumb_refs = []
         if not thumbs:
-            ctk.CTkLabel(self.gallery, text="ยังไม่มีรูป — กดเจนรูปเลย", font=BODY_FONT).pack(padx=8, pady=30)
+            text = "ไม่เจอรูปที่ตรงกับที่ค้นหา/กรอง" if got["filtered"] else "ยังไม่มีรูป — กดเจนรูปเลย"
+            ctk.CTkLabel(self.gallery, text=text, font=BODY_FONT).pack(padx=8, pady=30)
             return
         for path, thumb in thumbs:
             cimg = ctk.CTkImage(light_image=thumb, dark_image=thumb,
@@ -2150,6 +2263,7 @@ class App(ctk.CTk):
             ctk.CTkButton(self.gallery, image=cimg, text="", width=88, height=88,
                           fg_color="transparent", command=lambda p=path: self.view_image(p)).pack(
                               side="left", padx=4, pady=4)
+        self.gallery._parent_canvas.xview_moveto(0)
 
 
 def log_startup_error():
